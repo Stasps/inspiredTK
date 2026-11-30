@@ -2,6 +2,7 @@
 .tmp/
 .obsidian/
 AGENTS.md
+CLAUDE.md
 modules/
 task.md
 TODO.md
