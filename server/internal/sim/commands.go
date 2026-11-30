@@ -39,6 +39,8 @@ func (e *Engine) SkipTime(seconds int64) error {
 	for _, v := range e.World.Settlements {
 		v.LastSettledUnix = shift(v.LastSettledUnix)
 		if v.BuildJob != nil {
+			// StartUnix == 0 у стройки из старого снапшота: shift оставит 0.
+			v.BuildJob.StartUnix = shift(v.BuildJob.StartUnix)
 			v.BuildJob.FinishUnix = shift(v.BuildJob.FinishUnix)
 		}
 		if v.TrainQueueRemaining > 0 {

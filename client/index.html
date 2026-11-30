@@ -234,7 +234,6 @@
             background: var(--accent);
             height: 100%;
             border-radius: 4px;
-            transition: width 1s linear;
         }
         .progress-text {
             font-size: 12px;
@@ -401,7 +400,7 @@
                 <div class="progress-bar">
                     <div id="build-bar" class="progress-fill" style="width: 0%"></div>
                 </div>
-                <div class="progress-text">Осталось: <span id="build-remaining"></span> сек</div>
+                <div class="progress-text">Готово <span id="build-remaining"></span></div>
             </div>
         </div>
 
@@ -410,7 +409,10 @@
             <div id="army">Пехотинцев: <span id="unit-infantry">0</span></div>
             <div id="train-progress" class="progress-container hidden">
                 <div>⚔️ Тренировка: <span id="train-count"></span> юнитов в очереди</div>
-                <div class="progress-text">Следующий через: <span id="train-remaining"></span> сек</div>
+                <div class="progress-bar">
+                    <div id="train-bar" class="progress-fill" style="width: 0%"></div>
+                </div>
+                <div class="progress-text">Следующий <span id="train-remaining"></span></div>
             </div>
             <div class="actions" style="margin-top: 10px;">
                 <button onclick="trainUnit('infantry', 1)">+1 Пехотинец</button>
@@ -543,11 +545,18 @@
         const playerId = new URLSearchParams(location.search).get('player') || 'debug';
         let mySettlements = [];
         let currentSettlementId = null;
-        // Последнее состояние своего поселения и момент его получения - для
-        // проверки на клиенте до отправки команды.
+        // Последнее состояние и момент его получения. Сервер шлёт состояние
+        // только при изменении, всё идущее со временем клиент досчитывает сам.
         let settlement = null;
+        let marches = [];
         let stateServerUnix = 0;
         let stateReceivedAt = 0;
+        // false, пока после разрыва не пришло новое состояние: тогда таймеры
+        // стоят, а не досчитывают по устаревшим данным.
+        let stateFresh = false;
+        // Как часто перерисовывать. Чаще раза в секунду, чтобы секунды не
+        // перескакивали через одну.
+        const TICK_MS = 250;
 
         // Команды над поселением несут settlementId; сервер проверяет владельца.
         const SETTLEMENT_COMMANDS = new Set(['upgrade_building', 'train_unit', 'add_resources', 'finish_now']);
@@ -584,6 +593,7 @@
 
                 ws.onclose = () => {
                     connected = false;
+                    stateFresh = false;
                     status.textContent = 'Отключено';
                     status.className = 'disconnected';
                     log('Соединение закрыто', 'error');
@@ -663,39 +673,100 @@
         // Сервер присылает только состояние этого игрока и целиком:
         // {serverTimeUnix, settlements: [...], marches: [...]}.
         function updateState(state) {
-            const serverNow = state.serverTimeUnix;
-            document.getElementById('server-time').textContent = new Date(serverNow * 1000).toLocaleTimeString();
-            updateMarches(state.marches || []);
-
-            const v = (state.settlements || []).find(x => x.id === currentSettlementId);
-            if (!v) {
-                return;
-            }
-
-            // Ресурсы и производство в час
-            for (const id of ['wood', 'stone', 'iron', 'food']) {
-                const r = v.resources[id] || { amountMilli: 0, ratePerHour: 0 };
-                document.getElementById('res-' + id).textContent = Math.floor(r.amountMilli / 1000);
-                document.getElementById('prod-' + id).textContent = '+' + r.ratePerHour + '/ч';
-            }
-
-            settlement = v;
-            stateServerUnix = serverNow;
+            stateServerUnix = state.serverTimeUnix;
             stateReceivedAt = performance.now();
+            stateFresh = true;
+            marches = state.marches || [];
+            settlement = (state.settlements || []).find(x => x.id === currentSettlementId) || null;
 
-            updateBuildings(v.buildings || []);
+            buildMarchList();
+            if (settlement) {
+                for (const id of ['wood', 'stone', 'iron', 'food']) {
+                    const r = settlement.resources[id] || { ratePerHour: 0 };
+                    document.getElementById('prod-' + id).textContent = '+' + r.ratePerHour + '/ч';
+                }
+                // Кнопки зданий перестраиваются только по новому состоянию:
+                // пересоздание по таймеру срывало бы нажатия.
+                updateBuildings(settlement.buildings || []);
+            }
+            renderTime();
+        }
 
-            // Army
-            document.getElementById('unit-infantry').textContent = v.stationedInfantry || 0;
+        // Всё, что меняется со временем: по таймеру и при новом состоянии.
+        // Запросов на сервер не делает.
+        function renderTime() {
+            if (!stateFresh) return;
+            // Секунды с получения состояния. Серверное время идёт целыми
+            // секундами, дробная часть нужна только полосам прогресса.
+            const exact = (performance.now() - stateReceivedAt) / 1000;
+            const elapsed = Math.floor(exact);
+            const now = stateServerUnix + elapsed;
+            const exactNow = stateServerUnix + exact;
 
-            // Progress
-            updateBuildProgress(v.buildJob, serverNow);
-            updateTrainProgress(v.training, serverNow);
+            setText('server-time', formatTime(now));
+            marches.forEach((m, i) => {
+                setElementText(document.getElementById('marches').children[i], marchText(m, now));
+            });
+
+            if (!settlement) return;
+            const used = usedByCategory(settlement);
+            const gained = {};
+            for (const r of Object.values(settlement.resources)) {
+                gained[r.category] = (gained[r.category] || 0) + producedMilli(r, elapsed);
+            }
+            for (const id of ['wood', 'stone', 'iron', 'food']) {
+                const r = settlement.resources[id];
+                setText('res-' + id, r ? Math.floor(shownMilli(settlement, r, elapsed, used, gained) / 1000) : 0);
+            }
+            const training = trainingAt(settlement.training, now);
+            setText('unit-infantry', (settlement.stationedInfantry || 0) + training.done);
+            updateBuildProgress(settlement.buildJob, now, exactNow);
+            updateTrainProgress(training, exactNow);
+        }
+
+        // Присваивает только изменившийся текст, чтобы таймер не сбрасывал
+        // выделение на странице.
+        function setElementText(el, text) {
+            if (el && el.textContent !== String(text)) el.textContent = text;
+        }
+
+        function setText(id, text) {
+            setElementText(document.getElementById(id), text);
+        }
+
+        // Произведено за elapsed секунд без учёта склада.
+        function producedMilli(r, elapsed) {
+            return r.ratePerHour * 1000 * elapsed / 3600;
+        }
+
+        function usedByCategory(v) {
+            const used = {};
+            for (const r of Object.values(v.resources)) {
+                used[r.category] = (used[r.category] || 0) + r.amountMilli;
+            }
+            return used;
+        }
+
+        // Свободное место категории: вместимость общая на все её ресурсы.
+        // Запас сверх вместимости (отладочное добавление) места не даёт.
+        function freeMilli(v, category, used) {
+            return Math.max(0, v.storage[category].capMilli - (used[category] || 0));
+        }
+
+        // Запас для показа: если всё произведённое категорией не помещается,
+        // свободное место делится пропорционально производству. Это
+        // приближение, точное значение придёт со следующим состоянием.
+        function shownMilli(v, r, elapsed, used, gained) {
+            const total = gained[r.category];
+            if (!total) return r.amountMilli;
+            const share = Math.min(1, freeMilli(v, r.category, used) / total);
+            return r.amountMilli + producedMilli(r, elapsed) * share;
         }
 
         const MARCH_NAMES = { attack: 'атака', raid: 'набег', 'return': 'возврат' };
 
-        function updateMarches(marches) {
+        // Строки маршей создаются по новому состоянию, их текст пишет renderTime.
+        function buildMarchList() {
             const list = document.getElementById('marches');
             list.innerHTML = '';
             if (marches.length === 0) {
@@ -705,15 +776,18 @@
             for (const m of marches) {
                 const div = document.createElement('div');
                 div.className = m.incoming ? 'march incoming' : 'march';
-                const kind = MARCH_NAMES[m.type] || m.type;
-                const who = m.incoming ? `Вражеская ${kind}` : `Мой отряд, ${kind}`;
-                div.textContent = `${who}: (${m.fromX}, ${m.fromY}) → (${m.toX}, ${m.toY}), ` +
-                    `юнитов: ${m.infantry}, прибытие в ${new Date(m.arriveUnix * 1000).toLocaleTimeString()}`;
                 list.appendChild(div);
             }
         }
 
-        function updateBuildProgress(buildJob, serverNow) {
+        function marchText(m, now) {
+            const kind = MARCH_NAMES[m.type] || m.type;
+            const who = m.incoming ? `Вражеская ${kind}` : `Мой отряд, ${kind}`;
+            return `${who}: (${m.fromX}, ${m.fromY}) → (${m.toX}, ${m.toY}), ` +
+                `юнитов: ${m.infantry}, прибытие ${timeLeft(m.arriveUnix, now)}`;
+        }
+
+        function updateBuildProgress(buildJob, serverNow, exactNow) {
             const el = document.getElementById('build-progress');
             if (!buildJob) {
                 el.classList.add('hidden');
@@ -726,28 +800,52 @@
                 return;
             }
 
-            const total = buildJob.startUnix ? (buildJob.finishUnix - buildJob.startUnix) : null;
-            const elapsed = total ? (serverNow - buildJob.startUnix) : null;
-            const progress = total ? Math.min(100, Math.max(0, (elapsed / total) * 100)) : 0;
+            // У стройки из старого снапшота начала нет - полоса пустая.
+            const progress = buildJob.startUnix
+                ? percent(exactNow - buildJob.startUnix, buildJob.finishUnix - buildJob.startUnix)
+                : 0;
 
-            document.getElementById('build-name').textContent = buildJob.buildingKey;
-            document.getElementById('build-level').textContent = buildJob.targetLevel;
+            setText('build-name', buildJob.buildingKey);
+            setText('build-level', buildJob.targetLevel);
             document.getElementById('build-bar').style.width = progress + '%';
-            document.getElementById('build-remaining').textContent = remaining;
+            setText('build-remaining', timeLeft(buildJob.finishUnix, serverNow));
             el.classList.remove('hidden');
         }
 
-        function updateTrainProgress(training, serverNow) {
+        function percent(done, total) {
+            return total > 0 ? Math.min(100, Math.max(0, done / total * 100)) : 0;
+        }
+
+        // Очередь на момент now: первый юнит готов в nextFinishUnix, каждый
+        // следующий - через unitSeconds. Сервер присылает состояние только по
+        // окончании всей очереди, промежуточных юнитов считает клиент.
+        function trainingAt(training, now) {
+            const { remaining, nextFinishUnix, unitSeconds } = training;
+            let done = 0;
+            if (remaining > 0 && unitSeconds > 0 && now >= nextFinishUnix) {
+                done = Math.min(remaining, 1 + Math.floor((now - nextFinishUnix) / unitSeconds));
+            }
+            return {
+                done,
+                remaining: remaining - done,
+                nextFinishUnix: nextFinishUnix + done * unitSeconds,
+                unitSeconds,
+            };
+        }
+
+        // Полоса показывает текущего юнита, а не всю очередь.
+        function updateTrainProgress(training, exactNow) {
             const el = document.getElementById('train-progress');
-            if (!training || training.remaining <= 0) {
+            if (training.remaining <= 0) {
                 el.classList.add('hidden');
                 return;
             }
 
-            const remaining = training.nextFinishUnix - serverNow;
+            const start = training.nextFinishUnix - training.unitSeconds;
 
-            document.getElementById('train-count').textContent = training.remaining;
-            document.getElementById('train-remaining').textContent = remaining > 0 ? remaining : 0;
+            setText('train-count', training.remaining);
+            document.getElementById('train-bar').style.width = percent(exactNow - start, training.unitSeconds) + '%';
+            setText('train-remaining', timeLeft(training.nextFinishUnix, Math.floor(exactNow)));
             el.classList.remove('hidden');
         }
 
@@ -824,33 +922,42 @@
                 return 'Стройка занята';
             }
 
-            const used = {};
-            for (const r of Object.values(settlement.resources)) {
-                used[r.category] = (used[r.category] || 0) + r.amountMilli;
-            }
+            const used = usedByCategory(settlement);
             const missing = [];
             for (const [id, units] of Object.entries(b.cost || {})) {
                 const r = settlement.resources[id];
                 if (!r) continue;
                 const cap = settlement.storage[r.category].capMilli;
-                const free = Math.max(0, cap - used[r.category]);
-                const amount = r.amountMilli + Math.min(free, r.ratePerHour * 1000 * elapsed / 3600);
+                const free = freeMilli(settlement, r.category, used);
+                const amount = r.amountMilli + Math.min(free, producedMilli(r, elapsed));
                 const need = units * 1000 - amount;
                 if (need <= 0) continue;
                 const fits = units * 1000 <= cap && free >= need && r.ratePerHour > 0;
                 const wait = fits
-                    ? `накопится через ${formatWait(need / 1000 / r.ratePerHour * 3600)}`
+                    ? `накопится ${timeLeft(stateServerUnix + elapsed + Math.ceil(need / 1000 / r.ratePerHour * 3600), stateServerUnix + elapsed)}`
                     : 'склад столько не вместит';
                 missing.push(`${RESOURCE_NAMES[id] || id} ${Math.ceil(need / 1000)} (${wait})`);
             }
             return missing.length ? 'Не хватает: ' + missing.join(', ') : '';
         }
 
-        function formatWait(seconds) {
-            const s = Math.ceil(seconds);
-            const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
-            if (h > 0) return `${h} ч ${m} мин`;
-            return m > 0 ? `${m} мин ${s % 60} с` : `${s} с`;
+        // Время выводится как в Travian Kingdoms: «через 00:05:17 в 19:58:08».
+        // finishUnix и now - серверное время в секундах.
+        function timeLeft(finishUnix, now) {
+            return `через ${formatDuration(finishUnix - now)} в ${formatTime(finishUnix)}`;
+        }
+
+        // ЧЧ:ММ:СС; часы не сворачиваются в дни, прошедшее время - нули.
+        function formatDuration(seconds) {
+            const s = Math.max(0, Math.ceil(seconds));
+            return [Math.floor(s / 3600), Math.floor(s % 3600 / 60), s % 60]
+                .map(n => String(n).padStart(2, '0'))
+                .join(':');
+        }
+
+        // Время суток в часовом поясе игрока, всегда 24-часовое.
+        function formatTime(unix) {
+            return new Date(unix * 1000).toLocaleTimeString('ru-RU');
         }
 
         function trainUnit(unitType, count) {
@@ -987,6 +1094,7 @@
         // ===== Init =====
         window.onload = () => {
             showPage(getPageFromHash());
+            setInterval(renderTime, TICK_MS);
             connect();
         };
     </script>

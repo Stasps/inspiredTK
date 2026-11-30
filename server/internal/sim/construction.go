@@ -56,6 +56,7 @@ func (e *Engine) startConstruction(v *domain.Settlement, buildingKey string, now
 	v.BuildJob = &domain.BuildJob{
 		BuildingKey: buildingKey,
 		TargetLevel: target,
+		StartUnix:   now,
 		FinishUnix:  finish,
 		EventID:     e.schedule(domain.EventBuildFinish, v.ID, finish),
 	}

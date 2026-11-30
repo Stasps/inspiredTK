@@ -303,6 +303,28 @@ func TestSkipTimeShiftsScheduledEvents(t *testing.T) {
 	}
 }
 
+// Начало стройки есть в состоянии (клиент строит по нему полосу прогресса) и
+// сдвигается перемоткой вместе с окончанием.
+func TestBuildStartInStateAndSkipTime(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	e.Cfg.World.DebugMode = true
+	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	if err := e.StartConstruction("p1", v.ID, "sawmill", testT0); err != nil {
+		t.Fatalf("start construction: %v", err)
+	}
+	finish := v.BuildJob.FinishUnix
+	if got := e.PlayerState("p1", testT0).Settlements[0].BuildJob; got == nil || got.StartUnix != testT0 {
+		t.Fatalf("build job in state: %+v, want start %d", got, testT0)
+	}
+	if err := e.SkipTime(1); err != nil {
+		t.Fatalf("skip time: %v", err)
+	}
+	if v.BuildJob.StartUnix != testT0-1 || v.BuildJob.FinishUnix != finish-1 {
+		t.Fatalf("skipped job: start %d finish %d, want %d and %d",
+			v.BuildJob.StartUnix, v.BuildJob.FinishUnix, testT0-1, finish-1)
+	}
+}
+
 // Лагерь без войск не держит события; вернувшиеся выжившие ставят его снова.
 func TestCampIdlesWithoutArmyAndRearmsOnReturn(t *testing.T) {
 	e := newTestEngine(t, testT0)
