@@ -96,14 +96,3 @@ func (e *Engine) PlayerInfo(playerID string, now int64) (*PlayerInfo, error) {
 	}
 	return &PlayerInfo{PlayerID: p.ID, Name: p.Name, Settlements: refs, ServerTimeUnix: now}, nil
 }
-
-// PlayerState возвращает состояние для рассылки игроку: мир и подробное
-// состояние его первого поселения. Других поселений пока не бывает;
-// выбор поселения в клиенте - вместе с основанием новых.
-func (e *Engine) PlayerState(playerID string, now int64) interface{} {
-	settlementID := ""
-	if p, ok := e.World.Players[playerID]; ok && len(p.SettlementIDs) > 0 {
-		settlementID = p.SettlementIDs[0]
-	}
-	return e.GetClientState(settlementID, now)
-}

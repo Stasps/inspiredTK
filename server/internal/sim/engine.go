@@ -22,6 +22,9 @@ type Engine struct {
 	Cfg    *config.Config
 	World  *domain.World
 	events *persistence.EventLog
+	// touched - игроки, чьё состояние изменилось с последнего TakeTouched.
+	// Не часть мира: в снапшот не пишется.
+	touched map[string]bool
 }
 
 // NewEngine собирает движок симуляции.
@@ -30,9 +33,48 @@ type Engine struct {
 //   - world: состояние мира (новое или восстановленное из снапшота)
 //   - events: журнал критичных событий
 func NewEngine(cfg *config.Config, world *domain.World, events *persistence.EventLog) *Engine {
-	e := &Engine{Cfg: cfg, World: world, events: events}
+	e := &Engine{Cfg: cfg, World: world, events: events, touched: make(map[string]bool)}
 	e.restoreSchedule()
 	return e
+}
+
+// touch помечает игрока, которому нужно отправить новое состояние. Вызывают
+// все обработчики команд и событий, меняющие то, что игрок видит; обычное
+// накопление ресурсов изменением не считается. Пустой id (мародёры) не
+// помечается.
+func (e *Engine) touch(playerID string) {
+	if playerID != "" {
+		e.touched[playerID] = true
+	}
+}
+
+// touchMarch помечает владельца марша и защитника - владельца поселения-цели.
+func (e *Engine) touchMarch(m *domain.March) {
+	e.touch(m.PlayerID)
+	if v := e.World.Settlements[m.TargetSettlementID]; v != nil {
+		e.touch(v.PlayerID)
+	}
+}
+
+// ChangedPlayers - игроки, которым пора отправить состояние. Сначала
+// применяет все события с fire_at <= now: чтение состояния досчитывает стройку
+// и тренировку до now, и наступившее раньше событие (например, бой после
+// skip_time) не должно увидеть то, что случилось позже него.
+// Parameters:
+//   - now: серверное время, на которое затем берутся снимки
+//
+// Returns: id помеченных игроков; пометки снимаются.
+func (e *Engine) ChangedPlayers(now int64) []string {
+	e.Advance(now)
+	return e.TakeTouched()
+}
+
+// TakeTouched возвращает помеченных игроков по возрастанию id и снимает
+// пометки.
+func (e *Engine) TakeTouched() []string {
+	ids := sortedKeys(e.touched)
+	clear(e.touched)
+	return ids
 }
 
 func (e *Engine) newID(prefix string) string {

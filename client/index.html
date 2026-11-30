@@ -178,6 +178,9 @@
         .building button:hover { background: var(--accent-hover); }
         .building button:disabled { background: #555; cursor: not-allowed; }
 
+        .march { margin: 2px 0; }
+        .march.incoming { color: var(--error); }
+
         .log {
             height: 200px;
             overflow-y: auto;
@@ -416,6 +419,11 @@
         </div>
 
         <div class="panel">
+            <h2>Марши</h2>
+            <div id="marches">Нет маршей</div>
+        </div>
+
+        <div class="panel">
             <h2>Действия</h2>
             <div class="actions">
                 <button onclick="sendCommand('attack_nearest_camp', {})">⚔️ Атаковать ближайший лагерь</button>
@@ -443,7 +451,13 @@
         <div class="panel">
             <h2>🗺️ Карта мира</h2>
             <div class="actions" style="margin-bottom: 15px;">
-                <button onclick="loadMap(true)">Обновить</button>
+                <button onclick="moveMap(-1, 0)">← Запад</button>
+                <button onclick="moveMap(1, 0)">Восток →</button>
+                <button onclick="moveMap(0, -1)">↑ Вверх</button>
+                <button onclick="moveMap(0, 1)">↓ Вниз</button>
+                <button onclick="showHome()">🏠 К поселению</button>
+                <button onclick="loadMap()">Обновить</button>
+                <span id="map-range"></span>
             </div>
 
             <div class="map-legend">
@@ -478,10 +492,20 @@
 
         // ===== Page routing =====
         let currentPage = 'main';
-        let mapLoaded = false;
+        // Клиент видит не всю карту, а квадратное окно вокруг mapCenter.
         let mapData = null;
-        let lastMapRequestAt = 0;
-        const MAP_CACHE_TTL_MS = 30000;
+        let mapCenter = null; // центр окна {x, y}; null - своё поселение
+        // Сторона окна карты в клетках (нечётная, чтобы был центр). Сервер не
+        // отдаёт за один запрос область больше 31x31 (MaxMapAreaSide в
+        // server/internal/sim/commands.go), чтобы клиент не запрашивал всю
+        // карту разом: уменьшать можно, увеличивать - только вместе с сервером.
+        const MAP_SIDE = 31;
+        // На сколько клеток сдвигается окно одним нажатием стрелки.
+        const MAP_STEP = 5;
+        // Полуразмер всей карты: координаты идут от -MAP_HALF до MAP_HALF.
+        // Нужен, чтобы окно не выезжало за край. Копия размера мира из конфига
+        // сервера (server/configs/world.json): менять вместе.
+        const MAP_HALF = 50;
 
         function getPageFromHash() {
             const hash = location.hash.replace('#', '');
@@ -503,7 +527,7 @@
                 if (mapData) {
                     renderMap(mapData);
                 } else {
-                    loadMap(false);
+                    loadMap();
                 }
             }
         }
@@ -519,6 +543,11 @@
         const playerId = new URLSearchParams(location.search).get('player') || 'debug';
         let mySettlements = [];
         let currentSettlementId = null;
+        // Последнее состояние своего поселения и момент его получения - для
+        // проверки на клиенте до отправки команды.
+        let settlement = null;
+        let stateServerUnix = 0;
+        let stateReceivedAt = 0;
 
         // Команды над поселением несут settlementId; сервер проверяет владельца.
         const SETTLEMENT_COMMANDS = new Set(['upgrade_building', 'train_unit', 'add_resources', 'finish_now']);
@@ -546,9 +575,6 @@
                     status.textContent = 'Подключено';
                     status.className = 'connected';
                     log('Подключено к серверу', 'success');
-                    if (currentPage === 'map' && !mapData) {
-                        loadMap(false);
-                    }
                 };
 
                 ws.onmessage = (event) => {
@@ -585,14 +611,10 @@
                 document.getElementById('player-id').textContent = msg.data.playerId;
                 const where = mySettlements.map(v => `${v.id} (${v.x}, ${v.y})`).join(', ') || 'нет';
                 log(`Игрок ${msg.data.playerId}, поселения: ${where}`, 'success');
-                if (mapData) {
-                    renderMap.lastRendered = null;
-                    if (currentPage === 'map') renderMap(mapData);
-                }
+                if (currentPage === 'map') loadMap();
             } else if (msg.type === 'state') {
                 updateState(msg.data);
             } else if (msg.type === 'map') {
-                mapLoaded = true;
                 mapData = msg.data;
                 if (currentPage === 'map') {
                     renderMap(mapData);
@@ -638,39 +660,57 @@
         }
 
         // ===== Main page: settlement state =====
+        // Сервер присылает только состояние этого игрока и целиком:
+        // {serverTimeUnix, settlements: [...], marches: [...]}.
         function updateState(state) {
-            const serverNow = state.settlement?.serverTimeUnix || Math.floor(Date.now() / 1000);
+            const serverNow = state.serverTimeUnix;
             document.getElementById('server-time').textContent = new Date(serverNow * 1000).toLocaleTimeString();
+            updateMarches(state.marches || []);
 
-            // Своё поселение - по id из hello, а не первое в мире.
-            const v = state.settlements && currentSettlementId ? state.settlements[currentSettlementId] : null;
+            const v = (state.settlements || []).find(x => x.id === currentSettlementId);
             if (!v) {
                 return;
             }
 
-            // Resources
-            const rm = v.resourcesMilli || {};
-            document.getElementById('res-wood').textContent = Math.floor((rm.wood || 0) / 1000);
-            document.getElementById('res-stone').textContent = Math.floor((rm.stone || 0) / 1000);
-            document.getElementById('res-iron').textContent = Math.floor((rm.iron || 0) / 1000);
-            document.getElementById('res-food').textContent = Math.floor((rm.food || 0) / 1000);
+            // Ресурсы и производство в час
+            for (const id of ['wood', 'stone', 'iron', 'food']) {
+                const r = v.resources[id] || { amountMilli: 0, ratePerHour: 0 };
+                document.getElementById('res-' + id).textContent = Math.floor(r.amountMilli / 1000);
+                document.getElementById('prod-' + id).textContent = '+' + r.ratePerHour + '/ч';
+            }
 
-            // Production per hour
-            const prod = state.settlement?.productionPerHour || {};
-            document.getElementById('prod-wood').textContent = '+' + (prod.wood || 0) + '/ч';
-            document.getElementById('prod-stone').textContent = '+' + (prod.stone || 0) + '/ч';
-            document.getElementById('prod-iron').textContent = '+' + (prod.iron || 0) + '/ч';
-            document.getElementById('prod-food').textContent = '+' + (prod.food || 0) + '/ч';
+            settlement = v;
+            stateServerUnix = serverNow;
+            stateReceivedAt = performance.now();
 
-            // Buildings
-            updateBuildings(state.settlement?.buildings || state.buildings || []);
+            updateBuildings(v.buildings || []);
 
             // Army
             document.getElementById('unit-infantry').textContent = v.stationedInfantry || 0;
 
             // Progress
             updateBuildProgress(v.buildJob, serverNow);
-            updateTrainProgress(v, serverNow);
+            updateTrainProgress(v.training, serverNow);
+        }
+
+        const MARCH_NAMES = { attack: 'атака', raid: 'набег', 'return': 'возврат' };
+
+        function updateMarches(marches) {
+            const list = document.getElementById('marches');
+            list.innerHTML = '';
+            if (marches.length === 0) {
+                list.textContent = 'Нет маршей';
+                return;
+            }
+            for (const m of marches) {
+                const div = document.createElement('div');
+                div.className = m.incoming ? 'march incoming' : 'march';
+                const kind = MARCH_NAMES[m.type] || m.type;
+                const who = m.incoming ? `Вражеская ${kind}` : `Мой отряд, ${kind}`;
+                div.textContent = `${who}: (${m.fromX}, ${m.fromY}) → (${m.toX}, ${m.toY}), ` +
+                    `юнитов: ${m.infantry}, прибытие в ${new Date(m.arriveUnix * 1000).toLocaleTimeString()}`;
+                list.appendChild(div);
+            }
         }
 
         function updateBuildProgress(buildJob, serverNow) {
@@ -697,19 +737,21 @@
             el.classList.remove('hidden');
         }
 
-        function updateTrainProgress(settlement, serverNow) {
+        function updateTrainProgress(training, serverNow) {
             const el = document.getElementById('train-progress');
-            if (!settlement.trainQueueRemaining || settlement.trainQueueRemaining <= 0) {
+            if (!training || training.remaining <= 0) {
                 el.classList.add('hidden');
                 return;
             }
 
-            const remaining = settlement.trainNextFinishUnix - serverNow;
+            const remaining = training.nextFinishUnix - serverNow;
 
-            document.getElementById('train-count').textContent = settlement.trainQueueRemaining;
+            document.getElementById('train-count').textContent = training.remaining;
             document.getElementById('train-remaining').textContent = remaining > 0 ? remaining : 0;
             el.classList.remove('hidden');
         }
+
+        const RESOURCE_NAMES = { wood: 'дерево', stone: 'камень', iron: 'железо', food: 'еда' };
 
         function updateBuildings(buildings) {
             const container = document.getElementById('buildings');
@@ -724,9 +766,7 @@
                 'granary': 'Амбар',
                 'warehouse': 'Склад'
             };
-            const resourceNames = {
-                'wood': 'дерево', 'stone': 'камень', 'iron': 'железо', 'food': 'еда'
-            };
+            const resourceNames = RESOURCE_NAMES;
 
             for (const b of buildings) {
                 const div = document.createElement('div');
@@ -744,7 +784,7 @@
                     <div><strong>${name}</strong></div>
                     <div>Уровень: ${b.level} / ${b.max_level}</div>
                     ${costText && !atMax ? `<div style="font-size:12px">Стоимость: ${costText}</div>` : ''}
-                    <button onclick="upgradeBuilding('${b.id}')" ${b.can_upgrade ? '' : 'disabled'}>
+                    <button onclick="upgradeBuilding('${b.id}')" ${atMax ? 'disabled' : ''}>
                         ${atMax ? 'Макс. уровень' : 'Улучшить'}
                     </button>
                 `;
@@ -759,8 +799,58 @@
             return resource ? `${baseName} (${resourceNames[resource] || resource})` : baseName;
         }
 
+        // Проверка на клиенте до отправки, чтобы не слать заведомо отклоняемую
+        // команду. Решает всегда сервер: он проверяет всё заново.
         function upgradeBuilding(buildingId) {
+            const reason = upgradeBlockReason(buildingId);
+            if (reason) {
+                log(reason, 'error');
+                return;
+            }
             sendCommand('upgrade_building', { building: buildingId });
+        }
+
+        // Возвращает причину отказа или пустую строку. Оценка запасов - в пользу
+        // игрока: прошедшее время округляется вверх, каждый ресурс может занять
+        // всё свободное место своей категории.
+        function upgradeBlockReason(buildingId) {
+            const b = settlement?.buildings.find(x => x.id === buildingId);
+            if (!b) return '';
+            if (b.level >= b.max_level) return 'Достигнут максимальный уровень';
+
+            const elapsed = Math.ceil((performance.now() - stateReceivedAt) / 1000);
+            const job = settlement.buildJob;
+            if (job && job.finishUnix > stateServerUnix + elapsed) {
+                return 'Стройка занята';
+            }
+
+            const used = {};
+            for (const r of Object.values(settlement.resources)) {
+                used[r.category] = (used[r.category] || 0) + r.amountMilli;
+            }
+            const missing = [];
+            for (const [id, units] of Object.entries(b.cost || {})) {
+                const r = settlement.resources[id];
+                if (!r) continue;
+                const cap = settlement.storage[r.category].capMilli;
+                const free = Math.max(0, cap - used[r.category]);
+                const amount = r.amountMilli + Math.min(free, r.ratePerHour * 1000 * elapsed / 3600);
+                const need = units * 1000 - amount;
+                if (need <= 0) continue;
+                const fits = units * 1000 <= cap && free >= need && r.ratePerHour > 0;
+                const wait = fits
+                    ? `накопится через ${formatWait(need / 1000 / r.ratePerHour * 3600)}`
+                    : 'склад столько не вместит';
+                missing.push(`${RESOURCE_NAMES[id] || id} ${Math.ceil(need / 1000)} (${wait})`);
+            }
+            return missing.length ? 'Не хватает: ' + missing.join(', ') : '';
+        }
+
+        function formatWait(seconds) {
+            const s = Math.ceil(seconds);
+            const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+            if (h > 0) return `${h} ч ${m} мин`;
+            return m > 0 ? `${m} мин ${s % 60} с` : `${s} с`;
         }
 
         function trainUnit(unitType, count) {
@@ -781,79 +871,75 @@
         }
 
         // ===== Map page =====
-        function loadMap(force = false) {
+        // Центр окна так, чтобы всё окно оставалось внутри карты.
+        function clampCenter(v) {
+            const limit = MAP_HALF - (MAP_SIDE - 1) / 2;
+            return Math.max(-limit, Math.min(limit, v));
+        }
+
+        function currentCenter() {
+            const home = mySettlements.find(v => v.id === currentSettlementId) || { x: 0, y: 0 };
+            const c = mapCenter || home;
+            return { x: clampCenter(c.x), y: clampCenter(c.y) };
+        }
+
+        function loadMap() {
             if (!connected || !ws) {
                 mapLog('Не подключено к серверу', 'error');
                 return;
             }
-            const fresh = mapLoaded && (Date.now() - lastMapRequestAt) < MAP_CACHE_TTL_MS;
-            if (!force && fresh) {
-                return;
-            }
-            lastMapRequestAt = Date.now();
-            sendCommand('get_map', {});
+            const c = currentCenter();
+            const r = (MAP_SIDE - 1) / 2;
+            sendCommand('get_map', { x1: c.x - r, y1: c.y - r, x2: c.x + r, y2: c.y + r });
         }
 
-        function renderMap(cells) {
-            if (!cells || cells.length === 0) return;
-            if (renderMap.lastRendered === cells) return;
-            renderMap.lastRendered = cells;
+        function moveMap(dx, dy) {
+            const c = currentCenter();
+            mapCenter = { x: clampCenter(c.x + dx * MAP_STEP), y: clampCenter(c.y + dy * MAP_STEP) };
+            loadMap();
+        }
 
+        function showHome() {
+            mapCenter = null;
+            loadMap();
+        }
+
+        function renderMap(area) {
             const grid = document.getElementById('map-grid');
-            let maxX = 0, maxY = 0;
-            let minX = 0, minY = 0;
-
-            for (const c of cells) {
-                if (c.x > maxX) maxX = c.x;
-                if (c.y > maxY) maxY = c.y;
-                if (c.x < minX) minX = c.x;
-                if (c.y < minY) minY = c.y;
-            }
-
-            const width = maxX - minX + 1;
-            const height = maxY - minY + 1;
-
+            const width = area.x2 - area.x1 + 1;
             grid.style.gridTemplateColumns = `repeat(${width}, 12px)`;
             grid.innerHTML = '';
 
             const byCoord = {};
-            for (const c of cells) {
-                byCoord[(c.y - minY) * width + (c.x - minX)] = c;
+            for (const c of area.cells) {
+                byCoord[c.x + ',' + c.y] = c;
             }
 
             const fragment = document.createDocumentFragment();
-            for (let y = 0; y < height; y++) {
-                for (let x = 0; x < width; x++) {
-                    const cell = byCoord[y * width + x];
+            for (let y = area.y1; y <= area.y2; y++) {
+                for (let x = area.x1; x <= area.x2; x++) {
+                    const cell = byCoord[x + ',' + y];
                     const div = document.createElement('div');
                     div.className = 'map-cell ' + (cell ? cell.type : 'empty');
                     if (cell && cell.type === 'settlement' && cell.owner === playerId) {
                         div.classList.add('own');
                     }
-
-                    const actualX = x + minX;
-                    const actualY = y + minY;
-
                     div.addEventListener('mouseenter', () => {
-                        showCellInfo(cell, actualX, actualY);
+                        showCellInfo(cell, x, y);
                     });
-
                     fragment.appendChild(div);
                 }
             }
             grid.appendChild(fragment);
 
-            // Центрируем вид на центре карты (0,0).
-            grid.scrollLeft = (grid.scrollWidth - grid.clientWidth) / 2;
-            grid.scrollTop = (grid.scrollHeight - grid.clientHeight) / 2;
-
-            mapLog(`Карта загружена: ${cells.length} клеток`);
+            document.getElementById('map-range').textContent =
+                `x: ${area.x1}..${area.x2}, y: ${area.y1}..${area.y2}`;
         }
 
         function showCellInfo(cell, x, y) {
             const info = document.getElementById('cell-info');
 
-            if (!cell || cell.type === 'empty') {
+            if (!cell) {
                 info.textContent = `(${x}, ${y}) - пустая клетка`;
                 return;
             }

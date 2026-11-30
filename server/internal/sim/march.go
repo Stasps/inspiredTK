@@ -89,6 +89,7 @@ func (e *Engine) SendMarch(playerID, settlementID string, marchType domain.March
 func (e *Engine) addMarch(m *domain.March) {
 	m.EventID = e.schedule(domain.EventMarchArrive, m.ID, m.ArriveUnix)
 	e.World.Marches[m.ID] = m
+	e.touchMarch(m)
 }
 
 // CancelMarch отменяет марш до прибытия: провиант возвращается в поселение,
@@ -113,6 +114,7 @@ func (e *Engine) CancelMarch(playerID, marchID string, now int64) error {
 	}
 	e.settle(origin, now)
 	e.addCapped(origin, "food", m.ProvisionMilli)
+	e.touchMarch(m)
 	delete(e.World.Marches, marchID)
 
 	elapsed := now - m.DepartUnix

@@ -107,6 +107,24 @@ func (ev Event) Taken() {
 	}
 }
 
+// ReplyLater отвечает данными команды, которая только читает мир (get_map):
+// payload - снимок, в JSON его превращает горутина записи сессии, а не цикл
+// симуляции, поэтому после вызова менять его нельзя. Ответ не запоминается.
+// Вызывается вместо Reply.
+func (ev Event) ReplyLater(msgType MessageType, payload any) {
+	var waiters []*Session
+	if ev.Session.limiter != nil {
+		waiters = ev.Session.limiter.replies.complete(ev.Command.ID, nil, false)
+	}
+	if len(waiters) == 0 {
+		waiters = []*Session{ev.Session}
+	}
+	cmdID := ev.Command.ID
+	for _, s := range waiters {
+		s.enqueue(outFrame{encode: func() []byte { return EncodeReply(msgType, cmdID, payload) }})
+	}
+}
+
 // Reply отправляет ответ на команду (ack, ошибку или данные с её cmd_id)
 // только отправителю и сессиям игрока, приславшим тот же cmd_id, пока
 // команда шла. remember сохраняет ответ для будущих повторов; для команд,

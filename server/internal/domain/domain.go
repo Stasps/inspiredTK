@@ -62,7 +62,10 @@ type Settlement struct {
 	BuildJob            *BuildJob        `json:"buildJob,omitempty"`
 	TrainQueueRemaining int              `json:"trainQueueRemaining"`
 	TrainNextFinishUnix int64            `json:"trainNextFinishUnix"`
-	StationedInfantry   int              `json:"stationedInfantry"`
+	// TrainEventID - id события планировщика об окончании всей очереди
+	// тренировки.
+	TrainEventID      string `json:"trainEventId,omitempty"`
+	StationedInfantry int    `json:"stationedInfantry"`
 }
 
 // MarchType - тип марша: атака, набег или возврат домой.
@@ -120,6 +123,7 @@ const (
 	EventBuildFinish EventKind = "build_finish" // завершение стройки в поселении
 	EventMarchArrive EventKind = "march_arrive" // прибытие марша
 	EventCampAct     EventKind = "camp_act"     // лагерь планирует или отправляет атаку
+	EventHireFinish  EventKind = "hire_finish"  // окончание очереди тренировки
 )
 
 // ScheduledEvent - запись планировщика: «жёсткий» дедлайн сущности

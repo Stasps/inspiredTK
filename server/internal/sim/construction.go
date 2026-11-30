@@ -59,6 +59,7 @@ func (e *Engine) startConstruction(v *domain.Settlement, buildingKey string, now
 		FinishUnix:  finish,
 		EventID:     e.schedule(domain.EventBuildFinish, v.ID, finish),
 	}
+	e.touch(v.PlayerID)
 	return nil
 }
 
@@ -98,6 +99,7 @@ func (e *Engine) completeConstruction(v *domain.Settlement) {
 	e.settle(v, job.FinishUnix)
 	v.Buildings[job.BuildingKey] = job.TargetLevel
 	v.BuildJob = nil
+	e.touch(v.PlayerID)
 }
 
 // slotsCapacity - лимит слотов юнитов: казарма и амбар дают слоты за уровень.
@@ -150,7 +152,18 @@ func (e *Engine) startTraining(v *domain.Settlement, count int, now int64) error
 		v.TrainNextFinishUnix = now + uc.TrainSeconds
 	}
 	v.TrainQueueRemaining += count
+	e.scheduleTrainingEnd(v)
+	e.touch(v.PlayerID)
 	return nil
+}
+
+// scheduleTrainingEnd ставит событие окончания всей очереди тренировки;
+// прежнее событие отменяется сменой id. Промежуточных юнитов досчитывает
+// applyTraining при чтении, а клиент - сам по unitSeconds, поэтому события на
+// каждого юнита нет.
+func (e *Engine) scheduleTrainingEnd(v *domain.Settlement) {
+	end := v.TrainNextFinishUnix + int64(v.TrainQueueRemaining-1)*e.Cfg.UnitByID["infantry"].TrainSeconds
+	v.TrainEventID = e.schedule(domain.EventHireFinish, v.ID, end)
 }
 
 // applyTraining переносит натренировавшихся юнитов в гарнизон.
@@ -185,5 +198,7 @@ func (e *Engine) InstantComplete(playerID, settlementID string, now int64) error
 	v.StationedInfantry += v.TrainQueueRemaining
 	v.TrainQueueRemaining = 0
 	v.TrainNextFinishUnix = 0
+	v.TrainEventID = ""
+	e.touch(v.PlayerID)
 	return nil
 }

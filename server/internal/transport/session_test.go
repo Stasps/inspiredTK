@@ -211,7 +211,7 @@ func TestStateSlotOverwrites(t *testing.T) {
 	s := newSession(1, "p1", conn, 4)
 	defer s.Close()
 	for i := range 100 {
-		if !s.SendState([]byte{byte(i)}) {
+		if !s.SendState(i) {
 			t.Fatalf("SendState %d returned false", i)
 		}
 	}
@@ -219,7 +219,7 @@ func TestStateSlotOverwrites(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	written, _ := conn.snapshot()
 	// Первое состояние писатель мог забрать до затирания; дальше - только последнее.
-	if len(written) == 0 || len(written) > 2 || written[len(written)-1][0] != 99 {
+	if len(written) == 0 || len(written) > 2 || !strings.Contains(string(written[len(written)-1]), `"data":99`) {
 		t.Fatalf("written %v, want at most 2 states ending with 99", written)
 	}
 	if s.isClosed() {
@@ -234,13 +234,13 @@ func TestNotificationsBeforeState(t *testing.T) {
 	defer s.Close()
 	s.Send([]byte("n0"))
 	waitWriters(t, conn) // писатель держит n0 в WriteMessage
-	s.SendState([]byte("s"))
+	s.SendState("s")
 	s.Send([]byte("n1"))
 	s.Send([]byte("n2"))
 	close(conn.gate)
 	written := waitWritten(t, conn, 4)
-	if got := string(bytesJoin(written)); got != "n0n1n2s" {
-		t.Fatalf("order %q, want n0n1n2s", got)
+	if got := string(bytesJoin(written)); got != `n0n1n2{"type":"state","data":"s"}` {
+		t.Fatalf("order %q, want notifications first, then state", got)
 	}
 }
 
@@ -249,7 +249,7 @@ func TestWriteTimeoutCloses(t *testing.T) {
 	conn := newFakeConn(true)
 	s := newSessionTimeout(1, "p1", conn, 4, 50*time.Millisecond)
 	start := time.Now()
-	s.SendState([]byte("state"))
+	s.SendState("state")
 	waitClosed(t, s)
 	if d := time.Since(start); d < 40*time.Millisecond {
 		t.Fatalf("closed after %v, before the write timeout", d)
@@ -388,7 +388,8 @@ func TestHubSessionsAndRemove(t *testing.T) {
 		t.Fatalf("Sessions not ordered by ID")
 	}
 	h.Remove(s2)
-	h.BroadcastPerPlayer(MessageTypeState, func(string) interface{} { return 1 })
+	h.SendState("p2", 1) // у p2 сессий не осталось
+	h.SendState("p1", 1)
 	waitWritten(t, c1, 1)
 	time.Sleep(20 * time.Millisecond)
 	if w, _ := c2.snapshot(); len(w) != 0 {
@@ -627,9 +628,8 @@ func TestServerRejectsMissingOrInvalidPlayer(t *testing.T) {
 	}
 }
 
-// Две сессии одного игрока получают его сообщение, собранное один раз;
-// другой игрок получает своё.
-func TestHubBroadcastPerPlayer(t *testing.T) {
+// Состояние игрока получают обе его сессии, другой игрок - ничего.
+func TestHubSendStateOnlyToPlayer(t *testing.T) {
 	h := NewHub()
 	ca1, ca2, cb := newFakeConn(false), newFakeConn(false), newFakeConn(false)
 	a1, a2, b := newSession(1, "alice", ca1, 8), newSession(2, "alice", ca2, 8), newSession(3, "bob", cb, 8)
@@ -637,22 +637,27 @@ func TestHubBroadcastPerPlayer(t *testing.T) {
 		h.Add(s)
 		defer s.Close()
 	}
-	calls := map[string]int{}
-	h.BroadcastPerPlayer(MessageTypeState, func(playerID string) interface{} {
-		calls[playerID]++
-		return map[string]string{"player": playerID}
-	})
-	if calls["alice"] != 1 || calls["bob"] != 1 || len(calls) != 2 {
-		t.Fatalf("payload calls %v, want once per player", calls)
-	}
-	for conn, want := range map[*fakeConn]string{ca1: "alice", ca2: "alice", cb: "bob"} {
+	h.SendState("alice", map[string]string{"player": "alice"})
+	for _, conn := range []*fakeConn{ca1, ca2} {
 		w := waitWritten(t, conn, 1)
 		var msg Message
 		if err := json.Unmarshal(w[0], &msg); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if !strings.Contains(string(msg.Data), `"player":"`+want+`"`) {
-			t.Fatalf("session of %s got %s", want, msg.Data)
+		if msg.Type != MessageTypeState || !strings.Contains(string(msg.Data), `"player":"alice"`) {
+			t.Fatalf("alice session got %s %s", msg.Type, msg.Data)
 		}
+	}
+	time.Sleep(20 * time.Millisecond)
+	if w, _ := cb.snapshot(); len(w) != 0 {
+		t.Fatalf("bob got %d messages, want 0", len(w))
+	}
+	h.Remove(a1)
+	if !h.Online("alice") {
+		t.Fatal("alice is offline while one session remains")
+	}
+	h.Remove(a2)
+	if h.Online("alice") || !h.Online("bob") {
+		t.Fatal("online flags after removing alice sessions are wrong")
 	}
 }

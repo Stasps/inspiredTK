@@ -3,25 +3,125 @@ package sim
 
 import (
 	"fmt"
+	"sort"
 
 	"inspiredtk/server/internal/domain"
+	"inspiredtk/server/internal/util"
 )
 
-// SettlementState represents complete settlement state for client broadcast.
-type SettlementState struct {
-	ResourcesMilli      map[string]int64 `json:"resourcesMilli"`
-	ProductionPerHour   map[string]int64 `json:"productionPerHour"`
-	Buildings           []BuildingInfo   `json:"buildings"`
-	StationedInfantry   int              `json:"stationedInfantry"`
-	BuildJob            *domain.BuildJob `json:"buildJob,omitempty"`
-	TrainQueueRemaining int              `json:"trainQueueRemaining"`
-	TrainNextFinishUnix int64            `json:"trainNextFinishUnix"`
-	ServerTimeUnix      int64            `json:"serverTimeUnix"`
+// Состояние, которое видит клиент. Все типы здесь - снимок: ни одна ссылка не
+// ведёт в изменяемое состояние мира, поэтому актор симуляции отдаёт снимок
+// сессии, а та сериализует его в своей горутине (documentation/architecture.md,
+// «Конкурентная модель»). Cost в BuildingInfo ссылается на конфиг, который
+// после загрузки не меняется.
+
+// ResourceState - запас ресурса на момент снимка и скорость его производства.
+type ResourceState struct {
+	AmountMilli int64  `json:"amountMilli"`
+	RatePerHour int64  `json:"ratePerHour"`
+	Category    string `json:"category"`
 }
 
-// GetSettlementState returns complete settlement state for client broadcast.
-// Includes resources, buildings, army, and active jobs with server time
-// for client-side progress calculation.
+// StorageState - вместимость склада одной категории, общая для её ресурсов.
+type StorageState struct {
+	CapMilli int64 `json:"capMilli"`
+}
+
+// TrainingState - очередь тренировки. Клиент сам считает готовых юнитов:
+// следующий готов в NextFinishUnix, каждый дальше - через UnitSeconds.
+type TrainingState struct {
+	Remaining      int   `json:"remaining"`
+	NextFinishUnix int64 `json:"nextFinishUnix"`
+	UnitSeconds    int64 `json:"unitSeconds"`
+}
+
+// SettlementState - снимок своего поселения игрока.
+type SettlementState struct {
+	ID                string                   `json:"id"`
+	X                 int                      `json:"x"`
+	Y                 int                      `json:"y"`
+	Resources         map[string]ResourceState `json:"resources"`
+	Storage           map[string]StorageState  `json:"storage"`
+	Buildings         []BuildingInfo           `json:"buildings"`
+	StationedInfantry int                      `json:"stationedInfantry"`
+	BuildJob          *domain.BuildJob         `json:"buildJob,omitempty"`
+	Training          TrainingState            `json:"training"`
+}
+
+// MarchState - марш, видимый игроку: свой или идущий на его поселение.
+// Incoming отмечает чужой марш на поселение игрока.
+type MarchState struct {
+	ID         string           `json:"id"`
+	Type       domain.MarchType `json:"type"`
+	Incoming   bool             `json:"incoming"`
+	Infantry   int              `json:"infantry"`
+	FromX      int              `json:"fromX"`
+	FromY      int              `json:"fromY"`
+	ToX        int              `json:"toX"`
+	ToY        int              `json:"toY"`
+	DepartUnix int64            `json:"departUnix"`
+	ArriveUnix int64            `json:"arriveUnix"`
+}
+
+// PlayerState - состояние одного игрока целиком. ServerTimeUnix - момент
+// снимка (as_of для ресурсов).
+type PlayerState struct {
+	ServerTimeUnix int64             `json:"serverTimeUnix"`
+	Settlements    []SettlementState `json:"settlements"`
+	Marches        []MarchState      `json:"marches"`
+}
+
+// PlayerState собирает снимок состояния игрока: его поселения, его марши и
+// чужие марши на его поселения. Туман войны не реализован: входящие марши
+// видны сразу с отправки.
+// Parameters:
+//   - playerID: id игрока
+//   - now: серверное время
+//
+// Returns: снимок; у неизвестного игрока списки пустые.
+func (e *Engine) PlayerState(playerID string, now int64) *PlayerState {
+	st := &PlayerState{ServerTimeUnix: now, Settlements: []SettlementState{}, Marches: []MarchState{}}
+	p, ok := e.World.Players[playerID]
+	if !ok {
+		return st
+	}
+	own := make(map[string]bool, len(p.SettlementIDs))
+	for _, id := range p.SettlementIDs {
+		if v, err := e.GetSettlementState(id, now); err == nil {
+			st.Settlements = append(st.Settlements, *v)
+			own[id] = true
+		}
+	}
+	for _, m := range e.World.Marches {
+		mine := m.PlayerID == playerID
+		if !mine && !(own[m.TargetSettlementID] && m.Type != domain.MarchReturn) {
+			continue
+		}
+		st.Marches = append(st.Marches, MarchState{
+			ID:         m.ID,
+			Type:       m.Type,
+			Incoming:   !mine,
+			Infantry:   m.Infantry,
+			FromX:      m.FromX,
+			FromY:      m.FromY,
+			ToX:        m.ToX,
+			ToY:        m.ToY,
+			DepartUnix: m.DepartUnix,
+			ArriveUnix: m.ArriveUnix,
+		})
+	}
+	sort.Slice(st.Marches, func(i, j int) bool {
+		a, b := st.Marches[i], st.Marches[j]
+		if a.ArriveUnix != b.ArriveUnix {
+			return a.ArriveUnix < b.ArriveUnix
+		}
+		return a.ID < b.ID
+	})
+	return st
+}
+
+// GetSettlementState returns a snapshot of one settlement. Resources are
+// accrued and due construction and training are applied up to now first.
 //
 // Parameters:
 //   - settlementID: settlement identifier
@@ -33,69 +133,39 @@ func (e *Engine) GetSettlementState(settlementID string, now int64) (*Settlement
 	if !ok {
 		return nil, fmt.Errorf("unknown settlement %q", settlementID)
 	}
-	e.settle(v, now)
+	buildings := e.AvailableBuildings(v, now)
+
+	rates := e.productionRate(v)
+	resources := make(map[string]ResourceState, len(e.Cfg.Resources.Resources))
+	for _, rc := range e.Cfg.Resources.Resources {
+		resources[rc.ID] = ResourceState{
+			AmountMilli: v.ResourcesMilli[rc.ID],
+			RatePerHour: rates[rc.ID],
+			Category:    rc.Category,
+		}
+	}
+	var job *domain.BuildJob
+	if v.BuildJob != nil {
+		c := *v.BuildJob
+		c.EventID = ""
+		job = &c
+	}
 	return &SettlementState{
-		ResourcesMilli:      v.ResourcesMilli,
-		ProductionPerHour:   e.productionRate(v),
-		Buildings:           e.AvailableBuildings(v, now),
-		StationedInfantry:   v.StationedInfantry,
-		BuildJob:            v.BuildJob,
-		TrainQueueRemaining: v.TrainQueueRemaining,
-		TrainNextFinishUnix: v.TrainNextFinishUnix,
-		ServerTimeUnix:      now,
+		ID:        v.ID,
+		X:         v.X,
+		Y:         v.Y,
+		Resources: resources,
+		Storage: map[string]StorageState{
+			domain.CategoryFood:    {CapMilli: util.UnitsToMilli(e.Cfg.World.StorageCapacityFood)},
+			domain.CategoryNonFood: {CapMilli: util.UnitsToMilli(e.Cfg.World.StorageCapacityNonFood)},
+		},
+		Buildings:         buildings,
+		StationedInfantry: v.StationedInfantry,
+		BuildJob:          job,
+		Training: TrainingState{
+			Remaining:      v.TrainQueueRemaining,
+			NextFinishUnix: v.TrainNextFinishUnix,
+			UnitSeconds:    e.Cfg.UnitByID["infantry"].TrainSeconds,
+		},
 	}, nil
-}
-
-// productionRate calculates current production per hour for each resource.
-// Base production is 10/hour for all resources, plus building bonuses.
-//
-// Parameters:
-//   - v: settlement pointer (must be settled)
-//
-// Returns: map of resource ID to production per hour.
-func (e *Engine) productionRate(v *domain.Settlement) map[string]int64 {
-	rates := make(map[string]int64)
-
-	// Base production: 10/hour for all basic resources
-	for _, res := range e.Cfg.Resources.Resources {
-		rates[res.ID] = 10
-	}
-
-	// Building bonuses
-	for _, bc := range e.Cfg.Buildings.Buildings {
-		if bc.ProductionResource == "" {
-			continue
-		}
-		level := v.Buildings[bc.ID]
-		if level > 0 && level <= len(bc.Levels) {
-			production := bc.Levels[level-1].ProductionPerHour
-			rates[bc.ProductionResource] += production
-		}
-	}
-
-	return rates
-}
-
-// clientState wraps world with settlement buildings for client broadcast.
-type clientState struct {
-	*domain.World
-	Settlement *SettlementState `json:"settlement,omitempty"`
-}
-
-// GetClientState returns complete state for client broadcast.
-// If settlementID is empty, returns world only without settlement details.
-//
-// Parameters:
-//   - settlementID: settlement identifier (optional)
-//   - now: current server unix timestamp
-//
-// Returns: clientState for broadcast.
-func (e *Engine) GetClientState(settlementID string, now int64) interface{} {
-	s := clientState{World: e.World}
-	if settlementID != "" {
-		if v, err := e.GetSettlementState(settlementID, now); err == nil {
-			s.Settlement = v
-		}
-	}
-	return s
 }

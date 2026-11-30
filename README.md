@@ -1,6 +1,6 @@
 # Inspired Kingdoms
 
-Браузерная многопользовательская стратегия в реальном времени (аналог Travian Kingdoms). Сервер авторитетен: вся экономика, бой и время считаются в Go-симуляции с ленивыми вычислениями ресурсов и планировщиком событий (тика как такового нет). Клиент — тонкий и получает состояние целиком.
+Браузерная многопользовательская стратегия в реальном времени (аналог Travian Kingdoms). Сервер авторитетен: вся экономика, бой и время считаются в Go-симуляции с ленивыми вычислениями ресурсов и планировщиком событий (тика как такового нет). Клиент — тонкий и получает только своё состояние (целиком, при каждом изменении); карту запрашивает областями.
 
 ## Основные возможности
 
@@ -83,7 +83,7 @@ state, err := engine.GetSettlementState(settlementID, time.Now().Unix())
 engine.Advance(time.Now().Unix()) // применить все события с fire_at <= now по порядку (fire_at, seq)
 ```
 
-Цикл в `server/cmd/server/main.go`:
+Цикл актора симуляции в `server/cmd/server/main.go` (сокращённо: без обработки ошибок и остановки):
 
 ```go
 // Таймер взводится на ближайшее событие кучи; тикера симуляции нет.
@@ -98,15 +98,48 @@ rearm := func() {
     }
 }
 rearm()
+
+// Состояние уходит только помеченным игрокам и только своё; JSON из снимка
+// собирает горутина записи сессии.
+flush := func() {
+    now := time.Now().Unix()
+    for _, playerID := range engine.ChangedPlayers(now) {
+        if hub.Online(playerID) {
+            hub.SendState(playerID, engine.PlayerState(playerID, now))
+        }
+    }
+}
+
 snapTick := time.NewTicker(time.Duration(cfg.World.SnapshotIntervalSeconds) * time.Second)
 for {
     select {
     case <-wakeC:
         engine.Advance(time.Now().Unix())
+        flush()
         rearm()
-    case cmd := <-wsServer.CommandChan():
-        engine.Advance(time.Now().Unix()) // перед командой применены все события с fire_at <= now
-        executeCommand(engine, wsServer, cmd)
+    case ev := <-wsServer.Events(): // вход, выход, команда игрока
+        switch ev.Kind {
+        case transport.EventJoin:
+            now := time.Now().Unix()
+            engine.Advance(now)
+            info, _ := engine.JoinPlayer(ev.Session.PlayerID, now)
+            flush()
+            hub.Add(ev.Session)
+            hub.Send(ev.Session, transport.MessageTypeHello, info)
+            ev.Session.SendState(engine.PlayerState(info.PlayerID, now))
+        case transport.EventLeave:
+            hub.Remove(ev.Session)
+        case transport.EventCommand:
+            ev.Taken()
+            engine.Advance(time.Now().Unix()) // перед командой применены все события с fire_at <= now
+            replyType, reply, _ := executeCommand(engine, ev.Session.PlayerID, ev.Command)
+            if readOnlyCommands[ev.Command.Name] {
+                ev.ReplyLater(replyType, reply) // ответ только отправителю
+            } else {
+                ev.Reply(transport.EncodeReply(replyType, ev.Command.ID, reply), true)
+            }
+            flush()
+        }
         rearm()
     case <-snapTick.C:
         persistence.SaveSnapshot(cfg.World.SnapshotPath,

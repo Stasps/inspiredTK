@@ -23,6 +23,7 @@ var eventEntityType = map[domain.EventKind]string{
 	domain.EventBuildFinish: "settlement",
 	domain.EventMarchArrive: "march",
 	domain.EventCampAct:     "camp",
+	domain.EventHireFinish:  "settlement",
 }
 
 // eventQueue реализует heap.Interface поверх среза событий мира.
@@ -118,11 +119,20 @@ func (e *Engine) dispatch(ev *domain.ScheduledEvent) {
 			return
 		}
 		e.completeConstruction(v)
+	case domain.EventHireFinish:
+		v := e.World.Settlements[ev.EntityID]
+		if v == nil || v.TrainEventID != ev.ID {
+			return
+		}
+		v.TrainEventID = ""
+		e.applyTraining(v, ev.FireUnix)
+		e.touch(v.PlayerID)
 	case domain.EventMarchArrive:
 		m := e.World.Marches[ev.EntityID]
 		if m == nil || m.EventID != ev.ID {
 			return
 		}
+		e.touchMarch(m)
 		e.resolveMarch(m, ev.FireUnix)
 		delete(e.World.Marches, m.ID)
 	case domain.EventCampAct:
@@ -158,6 +168,9 @@ func (e *Engine) restoreSchedule() {
 		v := e.World.Settlements[id]
 		if job := v.BuildJob; job != nil && !pending[job.EventID] {
 			job.EventID = e.schedule(domain.EventBuildFinish, v.ID, job.FinishUnix)
+		}
+		if v.TrainQueueRemaining > 0 && !pending[v.TrainEventID] {
+			e.scheduleTrainingEnd(v)
 		}
 	}
 

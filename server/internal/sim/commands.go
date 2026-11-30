@@ -56,16 +56,21 @@ func (e *Engine) SkipTime(seconds int64) error {
 	// События планировщика сдвигаются вместе с дедлайнами сущностей;
 	// просроченные применит ближайший Advance.
 	e.shiftSchedule(shift)
+	// Перемотка меняет таймеры и запасы всех игроков.
+	for id := range e.World.Players {
+		e.touch(id)
+	}
 	return nil
 }
 
-// BuildingInfo represents building state for client display.
+// BuildingInfo represents building state for client display. Cost is the next
+// level's cost; absent at max level. Whether the player can afford it is
+// checked by the client before sending and by the server on the command.
 type BuildingInfo struct {
-	ID         string           `json:"id"`
-	Level      int              `json:"level"`
-	MaxLevel   int              `json:"max_level"`
-	CanUpgrade bool             `json:"can_upgrade"`
-	Cost       map[string]int64 `json:"cost,omitempty"`
+	ID       string           `json:"id"`
+	Level    int              `json:"level"`
+	MaxLevel int              `json:"max_level"`
+	Cost     map[string]int64 `json:"cost,omitempty"`
 }
 
 // AvailableBuildings returns all buildings from config with their settlement state.
@@ -102,7 +107,6 @@ func (e *Engine) AvailableBuildings(v *domain.Settlement, now int64) []BuildingI
 			}
 			if level < bc.MaxLevel {
 				info.Cost = bc.Levels[level].Cost
-				info.CanUpgrade = v.BuildJob == nil && e.canAfford(v, info.Cost)
 			}
 			infos = append(infos, info)
 		}
@@ -110,60 +114,73 @@ func (e *Engine) AvailableBuildings(v *domain.Settlement, now int64) []BuildingI
 	return infos
 }
 
-// canAfford checks if settlement has enough resources for cost.
-// Settlement must be settled before this call.
-//
-// Parameters:
-//   - v: settlement pointer
-//   - cost: resource costs in whole units
-//
-// Returns: true if settlement can afford the cost.
-func (e *Engine) canAfford(v *domain.Settlement, cost map[string]int64) bool {
-	for resID, amount := range cost {
-		if _, ok := e.Cfg.ResourceByID[resID]; !ok {
-			return false
-		}
-		if v.ResourcesMilli[resID] < amount*util.MilliPerUnit {
-			return false
-		}
-	}
-	return true
-}
-
 // MapCell represents a map cell for client display.
 type MapCell struct {
 	X        int    `json:"x"`
 	Y        int    `json:"y"`
-	Type     string `json:"type"` // "empty", "settlement", "camp", "deposit"
+	Type     string `json:"type"` // "settlement", "camp", "deposit"
 	ID       string `json:"id,omitempty"`
 	Owner    string `json:"owner,omitempty"`
 	Resource string `json:"resource,omitempty"` // for deposit: wood, stone, iron
 }
 
-// GetMap returns world map for client display.
+// MaxMapAreaSide - предельная сторона запрашиваемой области карты в клетках.
+const MaxMapAreaSide = 31
+
+// MapArea - прямоугольник карты для клиента. Cells - только непустые клетки,
+// остальные в границах пустые. MapHalf - полуразмер всей карты.
+type MapArea struct {
+	X1      int       `json:"x1"`
+	Y1      int       `json:"y1"`
+	X2      int       `json:"x2"`
+	Y2      int       `json:"y2"`
+	MapHalf int       `json:"mapHalf"`
+	Cells   []MapCell `json:"cells"`
+}
+
+// GetMapArea возвращает снимок области карты, границы включительно.
+// Parameters:
+//   - x1, y1: левый верхний угол
+//   - x2, y2: правый нижний угол
 //
-// Returns: slice of MapCell for all cells.
-func (e *Engine) GetMap() []MapCell {
-	cells := make([]MapCell, 0, len(e.World.Cells))
-	for _, c := range e.World.Cells {
-		mc := MapCell{X: c.X, Y: c.Y, Type: "empty"}
-		switch {
-		case c.SettlementID != "":
-			mc.Type = "settlement"
-			mc.ID = c.SettlementID
-			if v, ok := e.World.Settlements[c.SettlementID]; ok {
-				mc.Owner = v.PlayerID
-			}
-		case c.CampID != "":
-			mc.Type = "camp"
-			mc.ID = c.CampID
-		case len(c.Deposits) > 0:
-			mc.Type = "deposit"
-			mc.Resource = c.Deposits[0]
-		}
-		cells = append(cells, mc)
+// Returns: область или ошибка, если она перевёрнута, выходит за карту или
+// сторона больше MaxMapAreaSide.
+func (e *Engine) GetMapArea(x1, y1, x2, y2 int) (*MapArea, error) {
+	half := e.World.MapHalf()
+	if x1 > x2 || y1 > y2 {
+		return nil, fmt.Errorf("map area (%d,%d)-(%d,%d): corners are reversed", x1, y1, x2, y2)
 	}
-	return cells
+	if x1 < -half || y1 < -half || x2 > half || y2 > half {
+		return nil, fmt.Errorf("map area (%d,%d)-(%d,%d) is outside the map [-%d, %d]", x1, y1, x2, y2, half, half)
+	}
+	if x2-x1 >= MaxMapAreaSide || y2-y1 >= MaxMapAreaSide {
+		return nil, fmt.Errorf("map area (%d,%d)-(%d,%d): side exceeds %d cells", x1, y1, x2, y2, MaxMapAreaSide)
+	}
+	area := &MapArea{X1: x1, Y1: y1, X2: x2, Y2: y2, MapHalf: half, Cells: []MapCell{}}
+	for y := y1; y <= y2; y++ {
+		for x := x1; x <= x2; x++ {
+			c := e.World.CellAt(x, y)
+			mc := MapCell{X: x, Y: y}
+			switch {
+			case c.SettlementID != "":
+				mc.Type = "settlement"
+				mc.ID = c.SettlementID
+				if v, ok := e.World.Settlements[c.SettlementID]; ok {
+					mc.Owner = v.PlayerID
+				}
+			case c.CampID != "":
+				mc.Type = "camp"
+				mc.ID = c.CampID
+			case len(c.Deposits) > 0:
+				mc.Type = "deposit"
+				mc.Resource = c.Deposits[0]
+			default:
+				continue
+			}
+			area.Cells = append(area.Cells, mc)
+		}
+	}
+	return area, nil
 }
 
 // AddResources adds resources to settlement (debug command add_resources).
@@ -186,6 +203,8 @@ func (e *Engine) AddResources(playerID, settlementID string, amounts map[string]
 		return err
 	}
 	e.settle(v, time.Now().Unix())
+	// Отметка до цикла: при неизвестном ресурсе часть уже добавлена.
+	e.touch(v.PlayerID)
 	for resID, units := range amounts {
 		if _, ok := e.Cfg.ResourceByID[resID]; !ok {
 			return fmt.Errorf("unknown resource %q", resID)

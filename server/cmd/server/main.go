@@ -101,11 +101,17 @@ func main() {
 	}
 	rearm()
 
-	// Временная рассылка состояния раз в секунду: debug-клиент не интерполирует
-	// ресурсы и прогресс сам. Симуляцию она не двигает и уйдёт вместе с
-	// адресной рассылкой (documentation/roadmap.md, «транспорт под модель»).
-	pushTick := time.NewTicker(time.Second)
-	defer pushTick.Stop()
+	// Адресная рассылка: после обработки событий и команд каждый помеченный
+	// онлайн-игрок получает своё состояние. Периодической рассылки нет.
+	flush := func() {
+		now := time.Now().Unix()
+		for _, playerID := range engine.ChangedPlayers(now) {
+			if hub.Online(playerID) {
+				hub.SendState(playerID, engine.PlayerState(playerID, now))
+			}
+		}
+	}
+
 	snapTick := time.NewTicker(time.Duration(cfg.World.SnapshotIntervalSeconds) * time.Second)
 	defer snapTick.Stop()
 	sig := make(chan os.Signal, 1)
@@ -116,6 +122,7 @@ func main() {
 		select {
 		case <-wakeC:
 			engine.Advance(time.Now().Unix())
+			flush()
 			rearm()
 		case ev := <-wsServer.Events():
 			switch ev.Kind {
@@ -127,11 +134,15 @@ func main() {
 				if err != nil {
 					logger.Printf("session %d: join player %q: %v", ev.Session.ID, ev.Session.PlayerID, err)
 					ev.Session.SendAndClose(transport.EncodeError(transport.CodeJoinFailed, fmt.Sprintf("join: %v", err)))
+					flush()
 					break
 				}
+				// Изменения до входа уходят уже подключённым; новой сессии
+				// состояние отправляется отдельно после hello.
+				flush()
 				hub.Add(ev.Session)
 				hub.Send(ev.Session, transport.MessageTypeHello, info)
-				hub.Send(ev.Session, transport.MessageTypeState, engine.PlayerState(info.PlayerID, now))
+				ev.Session.SendState(engine.PlayerState(info.PlayerID, now))
 				rearm()
 			case transport.EventLeave:
 				hub.Remove(ev.Session)
@@ -144,22 +155,22 @@ func main() {
 				// Ответ (ack, ошибка или данные) с cmd_id - только отправителю;
 				// ответ меняющей мир команды запоминается для повторов cmd_id.
 				replyType, reply, err := executeCommand(engine, ev.Session.PlayerID, cmd)
-				if err != nil {
+				switch {
+				case err != nil:
 					logger.Printf("session %d: command %s failed: %v", ev.Session.ID, cmd.Name, err)
 					ev.Reply(transport.EncodeCommandError(cmd.ID, transport.CodeCommandFailed,
 						fmt.Sprintf("command %s: %v", cmd.Name, err)), !readOnlyCommands[cmd.Name])
-				} else {
-					ev.Reply(transport.EncodeReply(replyType, cmd.ID, reply), !readOnlyCommands[cmd.Name])
+				case readOnlyCommands[cmd.Name]:
+					// Данные - снимок; сериализует их горутина записи сессии.
+					ev.ReplyLater(replyType, reply)
+				default:
+					ev.Reply(transport.EncodeReply(replyType, cmd.ID, reply), true)
 				}
+				flush()
 				// Команда могла поставить событие раньше прежнего ближайшего
 				// (или сдвинуть время в debug-режиме).
 				rearm()
 			}
-		case <-pushTick.C:
-			now := time.Now().Unix()
-			hub.BroadcastPerPlayer(transport.MessageTypeState, func(playerID string) interface{} {
-				return engine.PlayerState(playerID, now)
-			})
 		case <-snapTick.C:
 			save()
 		case <-sig:
@@ -182,9 +193,23 @@ var readOnlyCommands = map[string]bool{"get_map": true}
 // нечего вернуть) или ошибку команды.
 func executeCommand(e *sim.Engine, playerID string, cmd transport.Command) (transport.MessageType, interface{}, error) {
 	if cmd.Name == "get_map" {
-		return transport.MessageTypeMap, e.GetMap(), nil
+		area, err := mapArea(e, cmd.Data)
+		return transport.MessageTypeMap, area, err
 	}
 	return transport.MessageTypeAck, nil, mutateCommand(e, playerID, cmd)
+}
+
+// mapArea разбирает data команды get_map {x1, y1, x2, y2}.
+func mapArea(e *sim.Engine, data map[string]interface{}) (*sim.MapArea, error) {
+	var corners [4]int
+	for i, name := range []string{"x1", "y1", "x2", "y2"} {
+		n, ok := toInt64(data[name])
+		if !ok {
+			return nil, fmt.Errorf("missing or invalid %s parameter", name)
+		}
+		corners[i] = int(n)
+	}
+	return e.GetMapArea(corners[0], corners[1], corners[2], corners[3])
 }
 
 // mutateCommand выполняет команду, меняющую мир. Commands on a settlement

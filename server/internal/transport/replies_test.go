@@ -142,8 +142,10 @@ func TestReadOnlyReplyNotRemembered(t *testing.T) {
 	srv, url := startDedupServer(t, func(*Limits) {})
 	c := dial(t, url+"?player=alice")
 	id := sendCommand(t, c, "get_map", nil)
-	nextCommand(t, srv).Reply(EncodeReply(MessageTypeMap, id, []int{1}), false)
-	readMessage(t, c)
+	nextCommand(t, srv).ReplyLater(MessageTypeMap, []int{1})
+	if msg := readMessage(t, c); msg.Type != MessageTypeMap || msg.CmdID != id || string(msg.Data) != "[1]" {
+		t.Fatalf("reply %+v, want map [1] for %q", msg, id)
+	}
 	resend(t, c, id)
 	if ev := nextCommand(t, srv); ev.Command.ID != id {
 		t.Fatalf("command %+v, want repeat of %q", ev.Command, id)

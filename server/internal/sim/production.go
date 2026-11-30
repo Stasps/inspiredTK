@@ -29,26 +29,49 @@ func (e *Engine) settle(v *domain.Settlement, now int64) {
 	}
 	keys := sortedKeys(v.Buildings)
 	for _, key := range keys {
-		level := v.Buildings[key]
-		if level <= 0 {
+		resource, perHour := e.buildingProduction(key, v.Buildings[key])
+		if resource == "" {
 			continue
 		}
-		base, resource := parseBuildingKey(key)
-		bc, ok := e.Cfg.BuildingByID[base]
-		if !ok {
-			continue
-		}
-		producedResource := bc.ProductionResource
-		if bc.IsMine {
-			producedResource = resource
-		}
-		if producedResource == "" {
-			continue
-		}
-		perHour := bc.Levels[level-1].ProductionPerHour
-		e.addCapped(v, producedResource, util.AccrueMilli(util.PerHourToMilli(perHour), dt))
+		e.addCapped(v, resource, util.AccrueMilli(util.PerHourToMilli(perHour), dt))
 	}
 	v.LastSettledUnix = now
+}
+
+// buildingProduction возвращает, какой ресурс и сколько в час даёт здание с
+// ключом key на уровне level; ресурс пуст, если здание ничего не производит.
+// Общая для начисления (settle) и скорости в состоянии (productionRate).
+func (e *Engine) buildingProduction(key string, level int) (string, int64) {
+	if level <= 0 {
+		return "", 0
+	}
+	base, resource := parseBuildingKey(key)
+	bc, ok := e.Cfg.BuildingByID[base]
+	if !ok {
+		return "", 0
+	}
+	if !bc.IsMine {
+		resource = bc.ProductionResource
+	}
+	if resource == "" {
+		return "", 0
+	}
+	return resource, bc.Levels[level-1].ProductionPerHour
+}
+
+// productionRate - производство поселения в час по каждому ресурсу: базовое
+// из конфига мира плюс здания, без учёта вместимости склада.
+func (e *Engine) productionRate(v *domain.Settlement) map[string]int64 {
+	rates := make(map[string]int64, len(e.Cfg.Resources.Resources))
+	for _, rc := range e.Cfg.Resources.Resources {
+		rates[rc.ID] = max(e.Cfg.World.BaseProductionPerHour, 0)
+	}
+	for key, level := range v.Buildings {
+		if resource, perHour := e.buildingProduction(key, level); resource != "" {
+			rates[resource] += perHour
+		}
+	}
+	return rates
 }
 
 // addCapped добавляет ресурс с обрезкой по вместимости склада своей категории

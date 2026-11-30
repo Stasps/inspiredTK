@@ -38,10 +38,12 @@ type wsConn interface {
 	Close() error
 }
 
-// outFrame - исходящее сообщение; last закрывает сессию после отправки.
+// outFrame - исходящее сообщение: готовые data или encode, который
+// сериализует писатель; last закрывает сессию после отправки.
 type outFrame struct {
-	data []byte
-	last bool
+	data   []byte
+	encode func() []byte
+	last   bool
 }
 
 // Session - сетевой край одного подключения (актор-сессия, см.
@@ -73,7 +75,7 @@ type Session struct {
 	out          chan outFrame
 
 	stateMu    sync.Mutex
-	state      []byte
+	state      any // снимок состояния, ещё не сериализованный; nil - слот пуст
 	stateReady chan struct{}
 
 	done      chan struct{}
@@ -132,17 +134,18 @@ func (s *Session) Send(data []byte) bool {
 	return s.enqueue(outFrame{data: data})
 }
 
-// SendState кладёт состояние в слот сессии, затирая неотправленное
-// предыдущее: клиенту нужно только последнее. Не блокирует.
+// SendState кладёт снимок состояния в слот сессии, затирая неотправленный
+// предыдущий: клиенту нужен только последний. Не блокирует. В JSON снимок
+// превращает горутина записи, поэтому после вызова менять его нельзя.
 // Returns: false, если сессия закрыта.
-func (s *Session) SendState(data []byte) bool {
+func (s *Session) SendState(snapshot any) bool {
 	select {
 	case <-s.done:
 		return false
 	default:
 	}
 	s.stateMu.Lock()
-	s.state = data
+	s.state = snapshot
 	s.stateMu.Unlock()
 	select {
 	case s.stateReady <- struct{}{}:
@@ -222,10 +225,10 @@ func (s *Session) writeLoop() {
 			}
 		case <-s.stateReady:
 			s.stateMu.Lock()
-			data := s.state
+			snapshot := s.state
 			s.state = nil
 			s.stateMu.Unlock()
-			if data != nil && !s.write(websocket.TextMessage, data) {
+			if snapshot != nil && !s.write(websocket.TextMessage, Encode(MessageTypeState, snapshot)) {
 				return
 			}
 		}
@@ -234,6 +237,9 @@ func (s *Session) writeLoop() {
 
 // writeFrame пишет уведомление. Returns: false, если писатель завершается.
 func (s *Session) writeFrame(f outFrame) bool {
+	if f.encode != nil {
+		f.data = f.encode()
+	}
 	if !s.write(websocket.TextMessage, f.data) {
 		return false
 	}

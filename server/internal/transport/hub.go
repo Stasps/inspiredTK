@@ -7,21 +7,38 @@ import "sort"
 // EventJoin и EventLeave. Отправка через Session.Send не блокирует.
 type Hub struct {
 	sessions map[*Session]struct{}
+	players  map[string]map[*Session]struct{} // сессии (вкладки) игрока
 }
 
 // NewHub создаёт пустой реестр.
 func NewHub() *Hub {
-	return &Hub{sessions: make(map[*Session]struct{})}
+	return &Hub{
+		sessions: make(map[*Session]struct{}),
+		players:  make(map[string]map[*Session]struct{}),
+	}
 }
 
 // Add регистрирует сессию.
 func (h *Hub) Add(s *Session) {
 	h.sessions[s] = struct{}{}
+	if h.players[s.PlayerID] == nil {
+		h.players[s.PlayerID] = make(map[*Session]struct{})
+	}
+	h.players[s.PlayerID][s] = struct{}{}
 }
 
 // Remove снимает сессию с учёта.
 func (h *Hub) Remove(s *Session) {
 	delete(h.sessions, s)
+	delete(h.players[s.PlayerID], s)
+	if len(h.players[s.PlayerID]) == 0 {
+		delete(h.players, s.PlayerID)
+	}
+}
+
+// Online сообщает, есть ли у игрока подключённая сессия.
+func (h *Hub) Online(playerID string) bool {
+	return len(h.players[playerID]) > 0
 }
 
 // Len возвращает число сессий.
@@ -39,30 +56,16 @@ func (h *Hub) Sessions() []*Session {
 	return list
 }
 
-// Send отправляет сообщение одной сессии: состояние - в слот с затиранием,
-// остальное - в очередь уведомлений.
+// Send отправляет одной сессии уведомление. Состояние идёт не сюда, а в слот
+// через Session.SendState.
 func (h *Hub) Send(s *Session, msgType MessageType, payload interface{}) bool {
-	return deliver(s, msgType, Encode(msgType, payload))
+	return s.Send(Encode(msgType, payload))
 }
 
-func deliver(s *Session, msgType MessageType, data []byte) bool {
-	if msgType == MessageTypeState {
-		return s.SendState(data)
-	}
-	return s.Send(data)
-}
-
-// BroadcastPerPlayer отправляет каждой сессии сообщение её игрока.
-// payload вызывается и сериализуется один раз на игрока, даже если у него
-// несколько сессий (вкладок).
-func (h *Hub) BroadcastPerPlayer(msgType MessageType, payload func(playerID string) interface{}) {
-	encoded := make(map[string][]byte)
-	for _, s := range h.Sessions() {
-		data, ok := encoded[s.PlayerID]
-		if !ok {
-			data = Encode(msgType, payload(s.PlayerID))
-			encoded[s.PlayerID] = data
-		}
-		deliver(s, msgType, data)
+// SendState кладёт снимок состояния игрока в слот каждой его сессии;
+// сериализуют снимок сами сессии. Другим игрокам ничего не уходит.
+func (h *Hub) SendState(playerID string, snapshot any) {
+	for s := range h.players[playerID] {
+		s.SendState(snapshot)
 	}
 }

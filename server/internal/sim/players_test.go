@@ -1,8 +1,12 @@
 package sim
 
 import (
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+
+	"inspiredtk/server/internal/domain"
 )
 
 // Незнакомый игрок в debugMode создаётся со своим поселением; повторный
@@ -100,21 +104,87 @@ func TestCommandsRejectForeignSettlement(t *testing.T) {
 	}
 }
 
-// Состояние игрока подробно описывает его поселение, а не чужое.
+// Состояние игрока содержит только его поселения.
 func TestPlayerStateUsesOwnSettlement(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	newPlayerSettlement(t, e, "p1", 10, 10, testT0)
 	v2 := newPlayerSettlement(t, e, "p2", -10, -10, testT0)
 	v2.StationedInfantry = 7
 
-	st, ok := e.PlayerState("p2", testT0).(clientState)
-	if !ok || st.Settlement == nil {
-		t.Fatalf("p2 state has no settlement: %#v", st)
+	st := e.PlayerState("p2", testT0)
+	if len(st.Settlements) != 1 || st.Settlements[0].ID != v2.ID || st.Settlements[0].StationedInfantry != 7 {
+		t.Fatalf("p2 state settlements %+v, want only own %s with 7 infantry", st.Settlements, v2.ID)
 	}
-	if st.Settlement.StationedInfantry != 7 {
-		t.Fatalf("p2 state shows %d infantry, want 7 (own settlement)", st.Settlement.StationedInfantry)
+	if st := e.PlayerState("nobody", testT0); len(st.Settlements) != 0 || len(st.Marches) != 0 {
+		t.Fatalf("unknown player got state %+v", st)
 	}
-	if st, _ := e.PlayerState("nobody", testT0).(clientState); st.Settlement != nil {
-		t.Fatal("unknown player got a settlement state")
+}
+
+// Марши в состоянии: свои и вражеские на свои поселения; чужие мимо - нет.
+func TestPlayerStateMarches(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	v1 := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	v2 := newPlayerSettlement(t, e, "p2", -10, -10, testT0)
+	v3 := newPlayerSettlement(t, e, "p3", 20, 20, testT0)
+	add := func(id, player string, target *domain.Settlement, typ domain.MarchType, arrive int64) {
+		e.addMarch(&domain.March{ID: id, PlayerID: player, Type: typ, Infantry: 1,
+			TargetSettlementID: target.ID, DepartUnix: testT0, ArriveUnix: testT0 + arrive})
+	}
+	add("own", "p1", v2, domain.MarchAttack, 20)
+	add("incoming", "p2", v1, domain.MarchAttack, 10)
+	add("camp", "", v1, domain.MarchAttack, 30)
+	add("other", "p2", v3, domain.MarchAttack, 40)
+
+	st := e.PlayerState("p1", testT0)
+	got := make([]string, 0, len(st.Marches))
+	for _, m := range st.Marches {
+		got = append(got, fmt.Sprintf("%s:%v", m.ID, m.Incoming))
+	}
+	if want := "[incoming:true own:false camp:true]"; fmt.Sprint(got) != want {
+		t.Fatalf("p1 marches %v, want %s", got, want)
+	}
+}
+
+// Снимок не ссылается на изменяемое состояние мира: сессия сериализует его в
+// своей горутине, пока симуляция идёт дальше.
+func TestPlayerStateIsSnapshot(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	if err := e.StartConstruction("p1", v.ID, "main", testT0); err != nil {
+		t.Fatalf("start construction: %v", err)
+	}
+	st := e.PlayerState("p1", testT0)
+	before, err := json.Marshal(st)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	v.ResourcesMilli["wood"] += 5000
+	v.BuildJob.TargetLevel = 99
+	v.StationedInfantry = 42
+	after, err := json.Marshal(st)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("snapshot changed with the world:\n%s\n%s", before, after)
+	}
+}
+
+// Скорость производства в состоянии совпадает с тем, что реально начисляется
+// за час, включая шахту.
+func TestProductionRateMatchesAccrual(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	e.Cfg.World.BaseProductionPerHour = 7
+	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	v.Buildings["mine:iron"] = 1
+	for resID := range v.ResourcesMilli {
+		v.ResourcesMilli[resID] = 0
+	}
+	rates := e.productionRate(v)
+	e.settle(v, testT0+3600)
+	for resID, rate := range rates {
+		if got := v.ResourcesMilli[resID]; got != rate*1000 {
+			t.Fatalf("%s: accrued %d milli in an hour, rate says %d/h", resID, got, rate)
+		}
 	}
 }
