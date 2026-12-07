@@ -6,6 +6,7 @@ CLAUDE.md
 modules/
 task.md
 TODO.md
+TASK-PROMPTS.md
 
 # Артефакты сборки
 server.exe
