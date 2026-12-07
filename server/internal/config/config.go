@@ -4,6 +4,8 @@ package config
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -92,6 +94,7 @@ type WorldFile struct {
 	SnapshotIntervalSeconds      int64            `json:"snapshotIntervalSeconds"`
 	SnapshotPath                 string           `json:"snapshotPath"`
 	EventLogPath                 string           `json:"eventLogPath"`
+	JournalPath                  string           `json:"journalPath"`
 	DebugMode                    bool             `json:"debugMode"`
 	BaseProductionPerHour        int64            `json:"baseProductionPerHour"`
 	StartResources               map[string]int64 `json:"startResources"`
@@ -114,6 +117,11 @@ type Config struct {
 	ResourceByID map[string]ResourceConfig
 	BuildingByID map[string]BuildingConfig
 	UnitByID     map[string]UnitConfig
+
+	// Hash - отпечаток содержимого файлов конфигов (sha256). Пишется в
+	// снапшот: журнал команд повторяется только с теми конфигами, с которыми
+	// он записан.
+	Hash string
 }
 
 // Load читает все конфиги из каталога и валидирует их.
@@ -123,6 +131,7 @@ type Config struct {
 // Returns: собранный конфиг или ошибка с именем файла.
 func Load(dir string) (*Config, error) {
 	cfg := &Config{}
+	hash := sha256.New()
 	files := []struct {
 		name string
 		dst  any
@@ -134,27 +143,33 @@ func Load(dir string) (*Config, error) {
 		{"world.json", &cfg.World},
 	}
 	for _, f := range files {
-		if err := decodeFile(filepath.Join(dir, f.name), f.dst); err != nil {
+		data, err := decodeFile(filepath.Join(dir, f.name), f.dst)
+		if err != nil {
 			return nil, err
 		}
+		fmt.Fprintf(hash, "%s %d\n", f.name, len(data))
+		hash.Write(data)
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	cfg.Hash = hex.EncodeToString(hash.Sum(nil))
 	return cfg, nil
 }
 
-func decodeFile(path string, dst any) error {
+// decodeFile читает и разбирает файл конфига.
+// Returns: исходные байты файла (для отпечатка Hash).
+func decodeFile(path string, dst any) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", path, err)
+		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return fmt.Errorf("decode %s: %w", path, err)
+		return nil, fmt.Errorf("decode %s: %w", path, err)
 	}
-	return nil
+	return data, nil
 }
 
 // Validate проверяет конфиги: уникальные ID, диапазоны, ссылки между файлами.
@@ -353,8 +368,8 @@ func (c *Config) validateWorld() error {
 	if w.SnapshotIntervalSeconds <= 0 {
 		return fmt.Errorf("world.json: snapshotIntervalSeconds must be positive")
 	}
-	if w.SnapshotPath == "" || w.EventLogPath == "" {
-		return fmt.Errorf("world.json: snapshotPath and eventLogPath must be set")
+	if w.SnapshotPath == "" || w.EventLogPath == "" || w.JournalPath == "" {
+		return fmt.Errorf("world.json: snapshotPath, eventLogPath and journalPath must be set")
 	}
 	if w.StorageCapacityFood <= 0 || w.StorageCapacityNonFood <= 0 {
 		return fmt.Errorf("world.json: storage capacities must be positive")

@@ -40,6 +40,7 @@ func validConfig() *Config {
 			SnapshotIntervalSeconds:      300,
 			SnapshotPath:                 "data/snapshot.json",
 			EventLogPath:                 "data/events.jsonl",
+			JournalPath:                  "data/journal.jsonl",
 			StartResources:               map[string]int64{"wood": 500, "food": 500},
 			StorageCapacityFood:          1000,
 			StorageCapacityNonFood:       1000,

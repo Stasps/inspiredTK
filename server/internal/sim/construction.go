@@ -96,11 +96,30 @@ func (e *Engine) applyConstruction(v *domain.Settlement, now int64) {
 // завершения считается по старому уровню. Событие планировщика, оставшееся
 // от завершённой стройки, отбрасывается по несовпадению id.
 func (e *Engine) completeConstruction(v *domain.Settlement) {
+	e.finishBuildJob(v)
+	e.touch(v.PlayerID)
+}
+
+// finishBuildJob - тело completeConstruction без пометки игрока; им же
+// досчитывается копия поселения при чтении состояния.
+func (e *Engine) finishBuildJob(v *domain.Settlement) {
 	job := v.BuildJob
 	e.settle(v, job.FinishUnix)
 	v.Buildings[job.BuildingKey] = job.TargetLevel
 	v.BuildJob = nil
-	e.touch(v.PlayerID)
+}
+
+// projectSettlement - копия поселения, досчитанная до now: завершённая
+// стройка, готовые юниты, накопленные ресурсы. Живое поселение и пометки
+// игроков не меняются (чтение не меняет мир).
+func (e *Engine) projectSettlement(v *domain.Settlement, now int64) *domain.Settlement {
+	c := v.Clone()
+	if c.BuildJob != nil && now >= c.BuildJob.FinishUnix {
+		e.finishBuildJob(c)
+	}
+	e.applyTraining(c, now)
+	e.settle(c, now)
+	return c
 }
 
 // slotsCapacity - лимит слотов юнитов: казарма и амбар дают слоты за уровень.

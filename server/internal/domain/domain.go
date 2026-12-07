@@ -4,7 +4,7 @@
 package domain
 
 // SnapshotVersion - текущая версия формата снапшота (documentation/save-structure.md).
-const SnapshotVersion = 1
+const SnapshotVersion = 2
 
 // Категории складов (documentation/game-design.md, «Склады»).
 const (
@@ -66,6 +66,27 @@ type Settlement struct {
 	// тренировки.
 	TrainEventID      string `json:"trainEventId,omitempty"`
 	StationedInfantry int    `json:"stationedInfantry"`
+}
+
+// Clone возвращает независимую копию поселения: карты и стройка
+// копируются. Чтение состояния досчитывает копию, а не живое поселение,
+// чтобы чтение не меняло мир (иначе повтор журнала команд дал бы другой мир:
+// досчёт ресурсов округляется на каждом отрезке времени).
+func (s *Settlement) Clone() *Settlement {
+	c := *s
+	c.Buildings = make(map[string]int, len(s.Buildings))
+	for k, v := range s.Buildings {
+		c.Buildings[k] = v
+	}
+	c.ResourcesMilli = make(map[string]int64, len(s.ResourcesMilli))
+	for k, v := range s.ResourcesMilli {
+		c.ResourcesMilli[k] = v
+	}
+	if s.BuildJob != nil {
+		job := *s.BuildJob
+		c.BuildJob = &job
+	}
+	return &c
 }
 
 // MarchType - тип марша: атака, набег или возврат домой.

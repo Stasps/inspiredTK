@@ -10,6 +10,7 @@
   "snapshotIntervalSeconds": 300,
   "snapshotPath": "data/snapshot.json",
   "eventLogPath": "data/events.jsonl",
+  "journalPath": "data/journal.jsonl",
   "debugMode": true,
   "baseProductionPerHour": 10,
   "startResources": { "wood": 500, "stone": 500, "iron": 500, "food": 500 },

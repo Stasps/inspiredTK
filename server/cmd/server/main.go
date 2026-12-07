@@ -1,7 +1,9 @@
 // Command server - headless-сервер Inspired Kingdoms (MVP-0).
-// Процесс грузит конфиги, восстанавливает снапшот и крутит цикл актора
-// симуляции: команды клиентов и события планировщика по таймеру ближайшего
-// события (тика нет), периодически сохраняет состояние.
+// Процесс грузит конфиги, восстанавливает мир (снапшот + повтор журнала
+// команд) и крутит цикл актора симуляции: команды клиентов и события
+// планировщика по таймеру ближайшего события (тика нет). Каждая команда,
+// меняющая мир, пишется в журнал до выполнения; снапшоты пишет отдельная
+// горутина.
 package main
 
 import (
@@ -11,12 +13,10 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 	"time"
 
 	"inspiredtk/server/internal/config"
-	"inspiredtk/server/internal/domain"
 	"inspiredtk/server/internal/persistence"
 	"inspiredtk/server/internal/sim"
 	"inspiredtk/server/internal/transport"
@@ -25,6 +25,8 @@ import (
 // main is the entry point for the game server.
 func main() {
 	configsDir := flag.String("configs", "configs", "каталог с файлами конфигов")
+	replayNewConfig := flag.Bool("replay-new-config", false,
+		"повторить журнал команд, даже если конфиги изменились с последнего снапшота (мир может отличаться от того, что видели игроки)")
 	flag.Parse()
 	logger := log.New(os.Stdout, "inspiredtk ", log.LstdFlags)
 
@@ -33,34 +35,57 @@ func main() {
 		logger.Fatalf("configs: %v", err)
 	}
 
-	events, err := persistence.OpenEventLog(cfg.World.EventLogPath)
+	battles, err := persistence.OpenEventLog(cfg.World.EventLogPath)
 	if err != nil {
-		logger.Fatalf("event log: %v", err)
+		logger.Fatalf("battle log: %v", err)
 	}
 	defer func() {
-		if err := events.Close(); err != nil {
-			logger.Printf("close event log: %v", err)
+		if err := battles.Close(); err != nil {
+			logger.Printf("close battle log: %v", err)
 		}
 	}()
 
-	snap, err := persistence.LoadSnapshot(cfg.World.SnapshotPath)
+	journal, err := persistence.OpenJournal(cfg.World.JournalPath, persistence.DefaultJournalSyncInterval,
+		func(err error) { logger.Printf("%v", err) })
 	if err != nil {
-		logger.Fatalf("snapshot: %v", err)
+		logger.Fatalf("journal: %v", err)
 	}
-	var world *domain.World
-	if snap != nil {
-		world = snap.World
-		logger.Printf("snapshot restored: server time %d, %d scheduled events", snap.ServerTimeUnix, len(world.Events))
-	} else {
-		world = sim.NewWorld(cfg, time.Now().Unix())
-		logger.Printf("new world generated: %dx%d, %d barbarian camps", world.MapSize, world.MapSize, len(world.Camps))
+	defer func() {
+		if err := journal.Close(); err != nil {
+			logger.Printf("close journal: %v", err)
+		}
+	}()
+
+	engine, lastAt := restoreWorld(logger, cfg, battles, journal, *replayNewConfig)
+
+	// Часы сервера не идут назад: команды в журнале упорядочены по времени,
+	// и повтор применяет события планировщика до времени каждой команды.
+	// Перевод системных часов назад не должен это нарушить.
+	nowUnix := func() int64 {
+		lastAt = max(lastAt, time.Now().Unix())
+		return lastAt
 	}
-	engine := sim.NewEngine(cfg, world, events)
 
 	// Догон после простоя сервера: все просроченные события применяются по
 	// порядку (fire_at, seq) до приёма соединений.
-	if n := engine.Advance(time.Now().Unix()); n > 0 {
+	if n := engine.Advance(nowUnix()); n > 0 {
 		logger.Printf("scheduler: caught up %d overdue events", n)
+	}
+	engine.TakeTouched()
+
+	// Снапшоты пишет отдельная горутина: симуляция только сериализует мир.
+	snapshots := persistence.NewSnapshotWriter(cfg.World.SnapshotPath,
+		func(err error) { logger.Printf("snapshot save: %v", err) })
+	save := func() {
+		started := time.Now()
+		data, err := persistence.EncodeSnapshot(persistence.NewSnapshot(engine.World, nowUnix(), journal.LastSeq(), cfg.Hash))
+		if err != nil {
+			logger.Printf("snapshot encode: %v", err)
+			return
+		}
+		snapshots.Save(data)
+		logger.Printf("snapshot queued: %d KiB, last journal record %d, encoded in %v",
+			len(data)/1024, journal.LastSeq(), time.Since(started).Round(time.Microsecond))
 	}
 
 	// Сетевой край: у каждого соединения свои горутины чтения и записи;
@@ -78,13 +103,6 @@ func main() {
 			logger.Fatalf("WebSocket server failed: %v", err)
 		}
 	}()
-
-	save := func() {
-		s := persistence.NewSnapshot(engine.World, time.Now().Unix())
-		if err := persistence.SaveSnapshot(cfg.World.SnapshotPath, s); err != nil {
-			logger.Printf("snapshot save: %v", err)
-		}
-	}
 
 	// Таймер планировщика: взводится на ближайшее событие кучи. Пока событий
 	// нет, wakeC равен nil и цикл по нему не просыпается.
@@ -104,7 +122,7 @@ func main() {
 	// Адресная рассылка: после обработки событий и команд каждый помеченный
 	// онлайн-игрок получает своё состояние. Периодической рассылки нет.
 	flush := func() {
-		now := time.Now().Unix()
+		now := nowUnix()
 		for _, playerID := range engine.ChangedPlayers(now) {
 			if hub.Online(playerID) {
 				hub.SendState(playerID, engine.PlayerState(playerID, now))
@@ -121,15 +139,23 @@ func main() {
 	for {
 		select {
 		case <-wakeC:
-			engine.Advance(time.Now().Unix())
+			engine.Advance(nowUnix())
 			flush()
 			rearm()
 		case ev := <-wsServer.Events():
 			switch ev.Kind {
 			case transport.EventJoin:
-				now := time.Now().Unix()
+				now := nowUnix()
 				engine.Advance(now)
-				// В debugMode незнакомый игрок создаётся при входе.
+				// В debugMode незнакомый игрок создаётся при входе: это
+				// изменение мира, оно пишется в журнал.
+				if !engine.HasPlayer(ev.Session.PlayerID) {
+					if _, err := journal.Append(now, ev.Session.PlayerID, sim.CmdJoinPlayer, nil); err != nil {
+						logger.Printf("session %d: join player %q: %v", ev.Session.ID, ev.Session.PlayerID, err)
+						ev.Session.SendAndClose(transport.EncodeError(transport.CodeJoinFailed, "join: server storage error"))
+						break
+					}
+				}
 				info, err := engine.JoinPlayer(ev.Session.PlayerID, now)
 				if err != nil {
 					logger.Printf("session %d: join player %q: %v", ev.Session.ID, ev.Session.PlayerID, err)
@@ -150,11 +176,13 @@ func main() {
 				// Команда вынута из очереди: место игрока в лимите очереди свободно.
 				ev.Taken()
 				cmd := ev.Command
-				// Инвариант: перед командой применены все события с fire_at <= now.
-				engine.Advance(time.Now().Unix())
+				// Инвариант: перед командой применены все события с fire_at <= now;
+				// команда выполняется и пишется в журнал с тем же now.
+				now := nowUnix()
+				engine.Advance(now)
 				// Ответ (ack, ошибка или данные) с cmd_id - только отправителю;
 				// ответ меняющей мир команды запоминается для повторов cmd_id.
-				replyType, reply, err := executeCommand(engine, ev.Session.PlayerID, cmd)
+				replyType, reply, err := executeCommand(engine, journal, ev.Session.PlayerID, cmd, now)
 				switch {
 				case err != nil:
 					logger.Printf("session %d: command %s failed: %v", ev.Session.ID, cmd.Name, err)
@@ -174,11 +202,78 @@ func main() {
 		case <-snapTick.C:
 			save()
 		case <-sig:
+			// Финальный снапшот: дождаться его записи на диск до выхода.
 			save()
+			snapshots.Close()
 			logger.Printf("stopped, final snapshot saved")
 			return
 		}
 	}
+}
+
+// restoreWorld поднимает мир: снапшот + повтор журнала команд после него;
+// если данных нет совсем - новый мир и сразу его снапшот (журнал без
+// снапшота не повторить: генерация мира зависит от времени старта).
+// Останавливает сервер с подсказкой, если данные нельзя согласовать.
+//
+// Returns: движок и серверное время последней повторённой команды (или
+// снапшота), от которого часы сервера не идут назад.
+func restoreWorld(logger *log.Logger, cfg *config.Config, battles *persistence.EventLog,
+	journal *persistence.Journal, replayNewConfig bool) (*sim.Engine, int64) {
+	const resetHint = "игра в тестовом режиме: чтобы начать новый мир, остановите сервер и удалите файлы мира в server/data/ (snapshot*.json, journal.jsonl, events.jsonl)"
+
+	snap, from, skipped, err := persistence.LoadSnapshot(cfg.World.SnapshotPath)
+	for _, e := range skipped {
+		logger.Printf("snapshot skipped: %v", e)
+	}
+	if err != nil {
+		logger.Fatalf("snapshot: %v; %s", err, resetHint)
+	}
+
+	if snap == nil {
+		if journal.LastSeq() > 0 || !battles.Empty() {
+			logger.Fatalf("snapshot %s is missing, but the journal or the battle log has records of a previous world; %s",
+				cfg.World.SnapshotPath, resetHint)
+		}
+		now := time.Now().Unix()
+		engine := sim.NewEngine(cfg, sim.NewWorld(cfg, now), battles)
+		if err := persistence.SaveSnapshot(cfg.World.SnapshotPath, persistence.NewSnapshot(engine.World, now, 0, cfg.Hash)); err != nil {
+			logger.Fatalf("initial snapshot: %v", err)
+		}
+		logger.Printf("new world generated: %dx%d, %d barbarian camps", engine.World.MapSize, engine.World.MapSize, len(engine.World.Camps))
+		return engine, now
+	}
+
+	engine := sim.NewEngine(cfg, snap.World, battles)
+	logger.Printf("snapshot restored from %s: server time %d, last journal record %d, %d scheduled events",
+		from, snap.ServerTimeUnix, snap.LastEventID, len(snap.World.Events))
+	journal.SkipTo(snap.LastEventID)
+
+	pending := journal.LastSeq() - snap.LastEventID
+	if pending > 0 && snap.ConfigHash != cfg.Hash && !replayNewConfig {
+		logger.Fatalf("configs changed since the snapshot, and the journal has %d commands after it: "+
+			"replaying them with other configs gives another world. Restore the old configs, start and stop the server (Ctrl+C saves a final snapshot), "+
+			"then change the configs; or start with -replay-new-config to replay with the new configs anyway", pending)
+	}
+
+	lastAt := snap.ServerTimeUnix
+	var replayed, failed int
+	if _, err := persistence.ReadJournal(cfg.World.JournalPath, snap.LastEventID, func(r persistence.JournalRecord) error {
+		if err := engine.ReplayRecord(r); err != nil {
+			// Команда закончилась ошибкой и в живом мире; повтор это воспроизводит.
+			failed++
+		}
+		replayed++
+		lastAt = max(lastAt, r.At)
+		return nil
+	}); err != nil {
+		logger.Fatalf("journal replay: %v; %s", err, resetHint)
+	}
+	engine.TakeTouched()
+	if replayed > 0 {
+		logger.Printf("journal replayed: %d commands after the snapshot (%d of them failed as they did live)", replayed, failed)
+	}
+	return engine, lastAt
 }
 
 // readOnlyCommands - команды, которые только читают мир: их ответ не
@@ -187,113 +282,34 @@ var readOnlyCommands = map[string]bool{"get_map": true}
 
 // executeCommand routes a queued client command to the engine on behalf of
 // the session's player. Engine is not thread-safe, so this is called only
-// from the main loop.
+// from the main loop. Команда, меняющая мир, сначала пишется в журнал; если
+// записать не удалось, она не выполняется (её не восстановить после падения).
 //
 // Returns: тип и данные ответа отправителю (ack без данных, если команде
 // нечего вернуть) или ошибку команды.
-func executeCommand(e *sim.Engine, playerID string, cmd transport.Command) (transport.MessageType, interface{}, error) {
+func executeCommand(e *sim.Engine, journal *persistence.Journal, playerID string, cmd transport.Command, now int64) (transport.MessageType, interface{}, error) {
 	if cmd.Name == "get_map" {
 		area, err := mapArea(e, cmd.Data)
 		return transport.MessageTypeMap, area, err
 	}
-	return transport.MessageTypeAck, nil, mutateCommand(e, playerID, cmd)
+	if !sim.IsWorldCommand(cmd.Name) {
+		return "", nil, fmt.Errorf("unknown command: %s", cmd.Name)
+	}
+	if _, err := journal.Append(now, playerID, cmd.Name, cmd.Data); err != nil {
+		return "", nil, fmt.Errorf("server storage error, command not executed: %w", err)
+	}
+	return transport.MessageTypeAck, nil, e.ApplyCommand(playerID, cmd.Name, cmd.Data, now)
 }
 
 // mapArea разбирает data команды get_map {x1, y1, x2, y2}.
 func mapArea(e *sim.Engine, data map[string]interface{}) (*sim.MapArea, error) {
 	var corners [4]int
 	for i, name := range []string{"x1", "y1", "x2", "y2"} {
-		n, ok := toInt64(data[name])
+		n, ok := sim.ToInt64(data[name])
 		if !ok {
 			return nil, fmt.Errorf("missing or invalid %s parameter", name)
 		}
 		corners[i] = int(n)
 	}
 	return e.GetMapArea(corners[0], corners[1], corners[2], corners[3])
-}
-
-// mutateCommand выполняет команду, меняющую мир. Commands on a settlement
-// carry data.settlementId; ownership is checked by the engine.
-func mutateCommand(e *sim.Engine, playerID string, cmd transport.Command) error {
-	settlementID := func() (string, error) {
-		id, ok := cmd.Data["settlementId"].(string)
-		if !ok || id == "" {
-			return "", fmt.Errorf("missing settlementId parameter")
-		}
-		return id, nil
-	}
-	switch cmd.Name {
-	case "add_resources":
-		sid, err := settlementID()
-		if err != nil {
-			return err
-		}
-		amounts := make(map[string]int64, len(cmd.Data))
-		for resID, raw := range cmd.Data {
-			if resID == "settlementId" {
-				continue
-			}
-			amount, ok := toInt64(raw)
-			if !ok {
-				return fmt.Errorf("add_resources: invalid amount for %q", resID)
-			}
-			amounts[resID] = amount
-		}
-		return e.AddResources(playerID, sid, amounts)
-	case "upgrade_building":
-		buildingID, ok := cmd.Data["building"].(string)
-		if !ok || buildingID == "" {
-			return fmt.Errorf("missing building parameter")
-		}
-		sid, err := settlementID()
-		if err != nil {
-			return err
-		}
-		return e.UpgradeBuilding(playerID, sid, buildingID)
-	case "train_unit":
-		unitType, ok := cmd.Data["unit"].(string)
-		if !ok || unitType == "" {
-			return fmt.Errorf("missing unit parameter")
-		}
-		count, ok := toInt64(cmd.Data["count"])
-		if !ok || count <= 0 {
-			return fmt.Errorf("invalid count parameter")
-		}
-		sid, err := settlementID()
-		if err != nil {
-			return err
-		}
-		return e.TrainUnits(playerID, sid, unitType, int(count))
-	case "finish_now":
-		sid, err := settlementID()
-		if err != nil {
-			return err
-		}
-		return e.InstantComplete(playerID, sid, time.Now().Unix())
-	case "skip_time":
-		seconds, ok := toInt64(cmd.Data["seconds"])
-		if !ok || seconds <= 0 {
-			return fmt.Errorf("skip_time: invalid seconds parameter")
-		}
-		return e.SkipTime(seconds)
-	default:
-		return fmt.Errorf("unknown command: %s", cmd.Name)
-	}
-}
-
-// toInt64 приводит значение JSON (float64, string или int) к int64.
-func toInt64(v interface{}) (int64, bool) {
-	switch n := v.(type) {
-	case float64:
-		return int64(n), true
-	case string:
-		parsed, err := strconv.ParseInt(n, 10, 64)
-		return parsed, err == nil
-	case int:
-		return int64(n), true
-	case int64:
-		return n, true
-	default:
-		return 0, false
-	}
 }

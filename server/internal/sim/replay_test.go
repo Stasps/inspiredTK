@@ -1,0 +1,150 @@
+package sim
+
+import (
+	"encoding/json"
+	"io"
+	"testing"
+
+	"inspiredtk/server/internal/domain"
+	"inspiredtk/server/internal/persistence"
+)
+
+// liveRun повторяет живой цикл сервера: перед командой события до её
+// времени, команда пишется в журнал (через JSON, как в файле) и выполняется;
+// между командами - чтения состояния, как рассылка игрокам.
+type liveRun struct {
+	t       *testing.T
+	e       *Engine
+	records []persistence.JournalRecord
+	failed  int
+}
+
+func (r *liveRun) cmd(at int64, player, name string, data map[string]any) {
+	r.t.Helper()
+	r.e.Advance(at)
+	raw, err := json.Marshal(persistence.JournalRecord{Seq: int64(len(r.records) + 1), At: at, Player: player, Cmd: name, Data: data})
+	if err != nil {
+		r.t.Fatalf("encode record: %v", err)
+	}
+	var rec persistence.JournalRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		r.t.Fatalf("decode record: %v", err)
+	}
+	r.records = append(r.records, rec)
+	if name == CmdJoinPlayer {
+		_, err = r.e.JoinPlayer(player, at)
+	} else {
+		err = r.e.ApplyCommand(player, name, rec.Data, at)
+	}
+	if err != nil {
+		r.failed++
+	}
+}
+
+// read - рассылка состояния: события до at, затем снимки всем игрокам.
+func (r *liveRun) read(at int64) {
+	r.e.ChangedPlayers(at)
+	for id := range r.e.World.Players {
+		r.e.PlayerState(id, at)
+	}
+}
+
+func (r *liveRun) settlement(player string) string {
+	return r.e.World.Players[player].SettlementIDs[0]
+}
+
+func worldJSON(t *testing.T, w *domain.World) string {
+	t.Helper()
+	data, err := json.Marshal(w)
+	if err != nil {
+		t.Fatalf("marshal world: %v", err)
+	}
+	return string(data)
+}
+
+// Восстановление = снапшот + повтор журнала команд даёт тот же мир, что и
+// живой сервер, хотя живой мир ещё читался (рассылка) в другие моменты.
+// Базовая выработка с дробным приростом в секунду: досчёт ресурсов при
+// чтении живого мира сразу дал бы расхождение из-за округления.
+func TestJournalReplayGivesSameWorld(t *testing.T) {
+	live := newTestEngine(t, testT0)
+	live.Cfg.World.DebugMode = true
+	live.Cfg.World.BaseProductionPerHour = 7
+	snapshot := worldJSON(t, live.World)
+
+	r := &liveRun{t: t, e: live}
+	r.cmd(testT0, "alice", CmdJoinPlayer, nil)
+	r.cmd(testT0+3, "bob", CmdJoinPlayer, nil)
+	r.read(testT0 + 7)
+	alice, bob := r.settlement("alice"), r.settlement("bob")
+	r.cmd(testT0+10, "alice", "upgrade_building", map[string]any{"settlementId": alice, "building": "main"})
+	r.read(testT0 + 13)
+	r.read(testT0 + 29)
+	r.cmd(testT0+31, "bob", "add_resources", map[string]any{"settlementId": bob, "wood": 50, "nope": 1})
+	r.cmd(testT0+40, "bob", "add_resources", map[string]any{"settlementId": bob, "wood": 2000, "food": 300})
+	r.cmd(testT0+41, "alice", "train_unit", map[string]any{"settlementId": alice, "unit": "infantry", "count": 3})
+	r.cmd(testT0+77, "bob", "upgrade_building", map[string]any{"settlementId": bob, "building": "barracks"})
+	r.cmd(testT0+78, "bob", "upgrade_building", map[string]any{"settlementId": bob, "building": "farm"})
+	for at := testT0 + 100; at < testT0+2000; at += 37 {
+		r.read(at)
+	}
+	r.cmd(testT0+1500, "alice", "upgrade_building", map[string]any{"settlementId": alice, "building": "farm"})
+	r.cmd(testT0+1600, "alice", "finish_now", map[string]any{"settlementId": alice})
+	r.cmd(testT0+1601, "bob", "finish_now", map[string]any{"settlementId": bob})
+	r.cmd(testT0+1602, "bob", "train_unit", map[string]any{"settlementId": bob, "unit": "infantry", "count": 5})
+	r.cmd(testT0+2100, "alice", "skip_time", map[string]any{"seconds": 2 * 86400})
+	r.read(testT0 + 2101)
+	r.cmd(testT0+2200, "carol", CmdJoinPlayer, nil)
+	final := testT0 + 4*86400
+	for at := testT0 + 2500; at < final; at += 3607 {
+		r.read(at)
+	}
+	live.Advance(final)
+
+	if r.failed == 0 || r.failed == len(r.records) {
+		t.Fatalf("scenario must mix failed and successful commands: %d of %d failed", r.failed, len(r.records))
+	}
+
+	var w domain.World
+	if err := json.Unmarshal([]byte(snapshot), &w); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+	restored := NewEngine(live.Cfg, &w, persistence.NewEventLog(io.Discard))
+	for _, rec := range r.records {
+		_ = restored.ReplayRecord(rec)
+	}
+	restored.Advance(final)
+
+	got, want := worldJSON(t, restored.World), worldJSON(t, live.World)
+	if got != want {
+		t.Fatalf("replayed world differs from the live one\nlive:     %.600s\nreplayed: %.600s", want, got)
+	}
+	if live.World.EventSeq < 5 {
+		t.Fatalf("scenario fired too few events: event seq %d", live.World.EventSeq)
+	}
+}
+
+// Чтение состояния игрока не меняет мир, даже если с прошлого изменения
+// прошло время и стройка уже должна была закончиться.
+func TestReadDoesNotChangeWorld(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	e.Cfg.World.BaseProductionPerHour = 7
+	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	if err := e.StartConstruction("p1", v.ID, "main", testT0); err != nil {
+		t.Fatalf("start construction: %v", err)
+	}
+	before := worldJSON(t, e.World)
+	later := v.BuildJob.FinishUnix + 999
+	st := e.PlayerState("p1", later)
+	if after := worldJSON(t, e.World); after != before {
+		t.Fatal("PlayerState changed the world")
+	}
+	// Снимок при этом досчитан до момента чтения.
+	s := st.Settlements[0]
+	if s.BuildJob != nil {
+		t.Fatalf("snapshot still shows the finished construction: %+v", s.BuildJob)
+	}
+	if s.Resources["wood"].AmountMilli <= v.ResourcesMilli["wood"] {
+		t.Fatalf("snapshot resources not accrued: %d <= %d", s.Resources["wood"].AmountMilli, v.ResourcesMilli["wood"])
+	}
+}

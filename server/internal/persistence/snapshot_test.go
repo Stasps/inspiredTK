@@ -2,6 +2,7 @@ package persistence_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -59,11 +60,11 @@ func testWorld() *domain.World {
 
 func TestSnapshotRoundTrip(t *testing.T) {
 	path := t.TempDir() + "/snapshot.json"
-	snap := persistence.NewSnapshot(testWorld(), 1_700_005_000)
+	snap := persistence.NewSnapshot(testWorld(), 1_700_005_000, 17, "cfg-hash")
 	if err := persistence.SaveSnapshot(path, snap); err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	loaded, err := persistence.LoadSnapshot(path)
+	loaded, _, _, err := persistence.LoadSnapshot(path)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -82,18 +83,18 @@ func TestSnapshotRoundTrip(t *testing.T) {
 
 func TestSnapshotHasVersionAndMetadata(t *testing.T) {
 	path := t.TempDir() + "/snapshot.json"
-	if err := persistence.SaveSnapshot(path, persistence.NewSnapshot(testWorld(), 1_700_005_000)); err != nil {
+	if err := persistence.SaveSnapshot(path, persistence.NewSnapshot(testWorld(), 1_700_005_000, 17, "cfg-hash")); err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	loaded, err := persistence.LoadSnapshot(path)
+	loaded, _, _, err := persistence.LoadSnapshot(path)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
 	if loaded.Version != domain.SnapshotVersion {
 		t.Fatalf("version: got %d", loaded.Version)
 	}
-	if loaded.ServerTimeUnix != 1_700_005_000 {
-		t.Fatalf("metadata lost: time %d", loaded.ServerTimeUnix)
+	if loaded.ServerTimeUnix != 1_700_005_000 || loaded.LastEventID != 17 || loaded.ConfigHash != "cfg-hash" {
+		t.Fatalf("metadata lost: time %d, last event %d, config hash %q", loaded.ServerTimeUnix, loaded.LastEventID, loaded.ConfigHash)
 	}
 	// Планировщик - часть состояния: события и счётчик переживают снапшот.
 	if loaded.World.EventSeq != 2 || len(loaded.World.Events) != 2 {
@@ -107,14 +108,14 @@ func TestSnapshotRejectsUnknownVersion(t *testing.T) {
 	if err := writeFile(path, raw); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	_, err := persistence.LoadSnapshot(path)
-	if err == nil || !strings.Contains(err.Error(), "unsupported version") {
+	_, _, _, err := persistence.LoadSnapshot(path)
+	if !errors.Is(err, persistence.ErrSnapshotVersion) {
 		t.Fatalf("want version error, got %v", err)
 	}
 }
 
 func TestLoadMissingSnapshotReturnsNil(t *testing.T) {
-	snap, err := persistence.LoadSnapshot(t.TempDir() + "/no-such-file.json")
+	snap, _, _, err := persistence.LoadSnapshot(t.TempDir() + "/no-such-file.json")
 	if err != nil || snap != nil {
 		t.Fatalf("missing snapshot must be (nil, nil), got %v, %v", snap, err)
 	}
@@ -135,6 +136,11 @@ func TestEventLogAppendsJSONLines(t *testing.T) {
 	if err := log.LogBattle(ev); err != nil {
 		t.Fatalf("log: %v", err)
 	}
+	ev.EventID = "e2"
+	if err := log.LogBattle(ev); err != nil {
+		t.Fatalf("log: %v", err)
+	}
+	// Повтор боя с тем же EventID (повтор журнала команд) не дублируется.
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
 	if len(lines) != 2 {
 		t.Fatalf("want 2 JSONL lines, got %d", len(lines))

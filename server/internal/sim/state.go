@@ -121,7 +121,8 @@ func (e *Engine) PlayerState(playerID string, now int64) *PlayerState {
 }
 
 // GetSettlementState returns a snapshot of one settlement. Resources are
-// accrued and due construction and training are applied up to now first.
+// accrued and due construction and training are applied up to now on a copy:
+// reading never changes the world (journal replay depends on it).
 //
 // Parameters:
 //   - settlementID: settlement identifier
@@ -129,11 +130,12 @@ func (e *Engine) PlayerState(playerID string, now int64) *PlayerState {
 //
 // Returns: SettlementState pointer or error if settlement not found.
 func (e *Engine) GetSettlementState(settlementID string, now int64) (*SettlementState, error) {
-	v, ok := e.World.Settlements[settlementID]
+	live, ok := e.World.Settlements[settlementID]
 	if !ok {
 		return nil, fmt.Errorf("unknown settlement %q", settlementID)
 	}
-	buildings := e.AvailableBuildings(v, now)
+	v := e.projectSettlement(live, now)
+	buildings := e.AvailableBuildings(v)
 
 	rates := e.productionRate(v)
 	resources := make(map[string]ResourceState, len(e.Cfg.Resources.Resources))

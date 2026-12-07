@@ -9,7 +9,10 @@ TODO.md
 
 # Артефакты сборки
 server.exe
-# Если snapshot.json отсутствует, сервер генерирует новый мир
+# Данные мира: снапшот, его прошлые копии, журнал команд, журнал боёв.
+# Новый мир генерируется, только если в data/ нет ни снапшота, ни журналов.
 server/data/snapshot.json
-# Если events.jsonl отсутствует, сервер создаёт его
+server/data/snapshot.*.json
+server/data/snapshot.json.tmp
+server/data/journal.jsonl
 server/data/events.jsonl

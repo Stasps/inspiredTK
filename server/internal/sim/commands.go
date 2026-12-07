@@ -6,7 +6,6 @@ package sim
 import (
 	"errors"
 	"fmt"
-	"time"
 
 	"inspiredtk/server/internal/domain"
 	"inspiredtk/server/internal/util"
@@ -77,17 +76,13 @@ type BuildingInfo struct {
 
 // AvailableBuildings returns all buildings from config with their settlement state.
 // Mines (isMine) are expanded into one element per cell deposit: "mine:stone", etc.
+// Does not change the settlement.
 //
 // Parameters:
-//   - v: settlement pointer (must be settled)
-//   - now: current server unix timestamp
+//   - v: settlement, already projected to the read time (projectSettlement)
 //
 // Returns: slice of BuildingInfo for all buildings.
-func (e *Engine) AvailableBuildings(v *domain.Settlement, now int64) []BuildingInfo {
-	e.applyConstruction(v, now)
-	e.applyTraining(v, now)
-	e.settle(v, now)
-
+func (e *Engine) AvailableBuildings(v *domain.Settlement) []BuildingInfo {
 	cell := e.World.CellAt(v.X, v.Y)
 	infos := make([]BuildingInfo, 0, len(e.Cfg.Buildings.Buildings))
 	for _, bc := range e.Cfg.Buildings.Buildings {
@@ -193,10 +188,11 @@ func (e *Engine) GetMapArea(x1, y1, x2, y2 int) (*MapArea, error) {
 //   - playerID: player issuing the command
 //   - settlementID: settlement identifier
 //   - amounts: map of resource ID to amount in whole units
+//   - now: server time of the command
 //
 // Returns: error if debugMode is off, settlement not found or not owned
-// by the player, or unknown resource.
-func (e *Engine) AddResources(playerID, settlementID string, amounts map[string]int64) error {
+// by the player, or unknown resource (then nothing is added).
+func (e *Engine) AddResources(playerID, settlementID string, amounts map[string]int64, now int64) error {
 	if !e.Cfg.World.DebugMode {
 		return fmt.Errorf("add_resources is disabled: debugMode is off")
 	}
@@ -204,15 +200,18 @@ func (e *Engine) AddResources(playerID, settlementID string, amounts map[string]
 	if err != nil {
 		return err
 	}
-	e.settle(v, time.Now().Unix())
-	// Отметка до цикла: при неизвестном ресурсе часть уже добавлена.
-	e.touch(v.PlayerID)
-	for resID, units := range amounts {
+	// Проверка до изменений: порядок обхода карты случайный, частичное
+	// добавление сделало бы повтор журнала недетерминированным.
+	for _, resID := range sortedKeys(amounts) {
 		if _, ok := e.Cfg.ResourceByID[resID]; !ok {
 			return fmt.Errorf("unknown resource %q", resID)
 		}
+	}
+	e.settle(v, now)
+	for resID, units := range amounts {
 		v.ResourcesMilli[resID] += units * util.MilliPerUnit
 	}
+	e.touch(v.PlayerID)
 	return nil
 }
 
@@ -225,11 +224,12 @@ func (e *Engine) AddResources(playerID, settlementID string, amounts map[string]
 //   - playerID: player issuing the command
 //   - settlementID: settlement identifier
 //   - buildingID: building config ID or "mine:<resource>" for mines
+//   - now: server time of the command
 //
 // Returns: error if settlement not found or not owned by the player, or
 // construction cannot start.
-func (e *Engine) UpgradeBuilding(playerID, settlementID, buildingID string) error {
-	return e.StartConstruction(playerID, settlementID, buildingID, time.Now().Unix())
+func (e *Engine) UpgradeBuilding(playerID, settlementID, buildingID string, now int64) error {
+	return e.StartConstruction(playerID, settlementID, buildingID, now)
 }
 
 // TrainUnits trains units in barracks.
@@ -240,12 +240,13 @@ func (e *Engine) UpgradeBuilding(playerID, settlementID, buildingID string) erro
 //   - settlementID: settlement identifier
 //   - unitType: unit config ID
 //   - count: number of units to train
+//   - now: server time of the command
 //
 // Returns: error if settlement not found or not owned by the player, unknown
 // unit, or training cannot start.
-func (e *Engine) TrainUnits(playerID, settlementID, unitType string, count int) error {
+func (e *Engine) TrainUnits(playerID, settlementID, unitType string, count int, now int64) error {
 	if _, ok := e.Cfg.UnitByID[unitType]; !ok {
 		return fmt.Errorf("unknown unit %q", unitType)
 	}
-	return e.StartTraining(playerID, settlementID, count, time.Now().Unix())
+	return e.StartTraining(playerID, settlementID, count, now)
 }

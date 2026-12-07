@@ -80,13 +80,13 @@ func TestCommandsRejectForeignSettlement(t *testing.T) {
 	foreign := newPlayerSettlement(t, e, "p2", -10, -10, testT0)
 	woodBefore := foreign.ResourcesMilli["wood"]
 
-	if err := e.AddResources("p1", foreign.ID, map[string]int64{"wood": 100}); err == nil {
+	if err := e.AddResources("p1", foreign.ID, map[string]int64{"wood": 100}, testT0); err == nil {
 		t.Fatal("add_resources to a foreign settlement accepted")
 	}
-	if err := e.UpgradeBuilding("p1", foreign.ID, "main"); err == nil {
+	if err := e.UpgradeBuilding("p1", foreign.ID, "main", testT0); err == nil {
 		t.Fatal("upgrade_building in a foreign settlement accepted")
 	}
-	if err := e.TrainUnits("p1", foreign.ID, "infantry", 1); err == nil {
+	if err := e.TrainUnits("p1", foreign.ID, "infantry", 1, testT0); err == nil {
 		t.Fatal("train_unit in a foreign settlement accepted")
 	}
 	if err := e.InstantComplete("p1", foreign.ID, testT0); err == nil {
@@ -96,10 +96,10 @@ func TestCommandsRejectForeignSettlement(t *testing.T) {
 		t.Fatalf("foreign settlement changed: %+v", foreign)
 	}
 
-	if err := e.AddResources("p1", mine.ID, map[string]int64{"wood": 100}); err != nil {
+	if err := e.AddResources("p1", mine.ID, map[string]int64{"wood": 100}, testT0); err != nil {
 		t.Fatalf("add_resources to own settlement: %v", err)
 	}
-	if err := e.UpgradeBuilding("p1", mine.ID, "main"); err != nil {
+	if err := e.UpgradeBuilding("p1", mine.ID, "main", testT0); err != nil {
 		t.Fatalf("upgrade_building in own settlement: %v", err)
 	}
 }
