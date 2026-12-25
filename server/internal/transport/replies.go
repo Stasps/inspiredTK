@@ -106,6 +106,24 @@ func (m *replyMemory) complete(cmdID string, reply []byte, remember bool) []*Ses
 	return waiters
 }
 
+// remember предзагружает готовый ответ выполненной команды cmdID (например, при
+// восстановлении памяти cmd_id из журнала команд после перезапуска).
+func (m *replyMemory) remember(cmdID string, reply []byte) {
+	if cmdID == "" || m.limit <= 0 || len(reply) == 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.byID[cmdID]; ok {
+		m.removeLocked(cmdID)
+	} else if len(m.order) >= m.limit {
+		delete(m.byID, m.order[0])
+		m.order = append(m.order[:0], m.order[1:]...)
+	}
+	m.order = append(m.order, cmdID)
+	m.byID[cmdID] = &replyEntry{reply: reply}
+}
+
 func (m *replyMemory) removeLocked(cmdID string) {
 	delete(m.byID, cmdID)
 	for i, id := range m.order {

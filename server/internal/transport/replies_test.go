@@ -210,3 +210,50 @@ func TestReplyMemoryForgetKeepsOrderConsistent(t *testing.T) {
 		t.Fatalf("c evicted early, order %v", m.order)
 	}
 }
+
+// Предзагруженные ответы (ack и ошибка) возвращаются при повторе без
+// постановки команды в очередь и изолированы по игрокам.
+func TestRememberReplyReplaysSavedResponses(t *testing.T) {
+	srv, url := startDedupServer(t, func(*Limits) {})
+	srv.RememberReply("alice", "ok-1", EncodeReply(MessageTypeAck, "ok-1", nil))
+	srv.RememberReply("alice", "err-1", EncodeCommandError("err-1", CodeCommandFailed, "not enough concrete"))
+	// Пустые аргументы игнорируются.
+	srv.RememberReply("", "ignored", EncodeReply(MessageTypeAck, "ignored", nil))
+	srv.RememberReply("alice", "", EncodeReply(MessageTypeAck, "", nil))
+	srv.RememberReply("alice", "empty-reply", nil)
+
+	c := dial(t, url+"?player=alice")
+	resend(t, c, "ok-1")
+	readAck(t, c, "ok-1")
+	resend(t, c, "err-1")
+	readError(t, c, CodeCommandFailed, "err-1")
+	noCommand(t, srv)
+
+	// У другого игрока тот же cmd_id проходит как новая команда.
+	b := dial(t, url+"?player=bob")
+	resend(t, b, "ok-1")
+	if got := nextCommand(t, srv); got.Session.PlayerID != "bob" || got.Command.ID != "ok-1" {
+		t.Fatalf("command %+v, want bob's %q", got.Command, "ok-1")
+	}
+}
+
+// При предзагрузке больше ReplyMemory записей сохраняются ровно последние
+// ReplyMemory cmd_id, старые вытесняются.
+func TestRememberReplyEvictsOldest(t *testing.T) {
+	srv, url := startDedupServer(t, func(l *Limits) { l.ReplyMemory = 2 })
+	srv.RememberReply("alice", "r1", EncodeReply(MessageTypeAck, "r1", nil))
+	srv.RememberReply("alice", "r2", EncodeReply(MessageTypeAck, "r2", nil))
+	srv.RememberReply("alice", "r3", EncodeReply(MessageTypeAck, "r3", nil))
+
+	c := dial(t, url+"?player=alice")
+	resend(t, c, "r2")
+	readAck(t, c, "r2")
+	resend(t, c, "r3")
+	readAck(t, c, "r3")
+	noCommand(t, srv)
+
+	resend(t, c, "r1")
+	if got := nextCommand(t, srv); got.Command.ID != "r1" {
+		t.Fatalf("command %+v, want evicted %q executed again", got.Command, "r1")
+	}
+}

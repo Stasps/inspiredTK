@@ -203,16 +203,84 @@ func loadSnapshotFile(path string) (*Snapshot, error) {
 	return &s, nil
 }
 
+// OldestSnapshotEventID возвращает минимальный lastEventId среди всех
+// читаемых сохранённых снапшотов (текущий и SnapshotBackups прошлых копий).
+// Используется при обрезке журнала команд: хвост после самой старой копии
+// сохраняется на диске.
+// Returns: (minLastEventID, true), если найден хотя бы один валидный снапшот,
+// иначе (0, false).
+func OldestSnapshotEventID(path string) (int64, bool) {
+	candidates := []string{path}
+	for n := 1; n <= SnapshotBackups; n++ {
+		candidates = append(candidates, backupPath(path, n))
+	}
+	var (
+		minSeq int64
+		found  bool
+	)
+	for _, p := range candidates {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var meta struct {
+			Version     int   `json:"version"`
+			LastEventID int64 `json:"lastEventId"`
+		}
+		if err := json.Unmarshal(data, &meta); err != nil {
+			continue
+		}
+		if meta.Version != domain.SnapshotVersion {
+			continue
+		}
+		if !found || meta.LastEventID < minSeq {
+			minSeq = meta.LastEventID
+			found = true
+		}
+	}
+	return minSeq, found
+}
+
+// LoadOldestSnapshot читает самую старую валидную прошлую копию снапшота с
+// LastEventID меньше beforeEventID. Если configHash не пуст, копии с другим
+// отпечатком конфигов пропускаются. Используется при старте сервера для
+// восстановления памяти ответов по cmd_id из хвоста журнала без изменения
+// формата снапшота.
+// Parameters:
+//   - path: базовый путь текущего снапшота
+//   - beforeEventID: верхняя граница lastEventId (обычно из текущего снапшота)
+//   - configHash: требуемый отпечаток конфигов или пустая строка без фильтра
+//
+// Returns: снапшот и путь файла, из которого он прочитан, либо (nil, "").
+func LoadOldestSnapshot(path string, beforeEventID int64, configHash string) (*Snapshot, string) {
+	for n := SnapshotBackups; n >= 1; n-- {
+		p := backupPath(path, n)
+		s, err := loadSnapshotFile(p)
+		if err != nil {
+			continue
+		}
+		if s.LastEventID >= beforeEventID {
+			continue
+		}
+		if configHash != "" && s.ConfigHash != configHash {
+			continue
+		}
+		return s, p
+	}
+	return nil, ""
+}
+
 // SnapshotWriter - отдельный писатель снапшотов: горутина симуляции отдаёт
 // ему готовые байты и сразу продолжает работу. Если писатель ещё занят,
 // ожидающий снапшот заменяется свежим (старый уже не нужен).
 type SnapshotWriter struct {
-	path    string
-	pending chan []byte
-	done    chan struct{}
-	onError func(error)
-	mu      sync.Mutex
-	closed  bool
+	path       string
+	pending    chan []byte
+	done       chan struct{}
+	onError    func(error)
+	afterWrite func() error
+	mu         sync.Mutex
+	closed     bool
 }
 
 // NewSnapshotWriter запускает горутину писателя.
@@ -231,13 +299,42 @@ func NewSnapshotWriter(path string, onError func(error)) *SnapshotWriter {
 	return w
 }
 
+// SetAfterWrite задаёт хук, который вызывается в горутине писателя после
+// каждой успешной записи снапшота (например, обрезка старых сегментов
+// журнала команд). Ошибки и паники хука передаются в onError.
+func (w *SnapshotWriter) SetAfterWrite(fn func() error) {
+	w.mu.Lock()
+	w.afterWrite = fn
+	w.mu.Unlock()
+}
+
 func (w *SnapshotWriter) loop() {
 	defer close(w.done)
 	for data := range w.pending {
-		if err := w.write(data); err != nil && w.onError != nil {
-			w.onError(err)
+		if err := w.write(data); err != nil {
+			if w.onError != nil {
+				w.onError(err)
+			}
+			continue
+		}
+		w.mu.Lock()
+		fn := w.afterWrite
+		w.mu.Unlock()
+		if fn != nil {
+			if err := w.runAfterWrite(fn); err != nil && w.onError != nil {
+				w.onError(err)
+			}
 		}
 	}
+}
+
+func (w *SnapshotWriter) runAfterWrite(fn func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("snapshot after-write %s: panic: %v", w.path, r)
+		}
+	}()
+	return fn()
 }
 
 // write пишет один снапшот; паника записи превращается в ошибку, чтобы

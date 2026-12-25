@@ -7,8 +7,10 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -56,7 +58,12 @@ func main() {
 		}
 	}()
 
-	engine, lastAt := restoreWorld(logger, cfg, battles, journal, *replayNewConfig)
+	// Сетевой край создаётся до restoreWorld, чтобы восстановление могло
+	// предзагрузить память последних cmd_id игроков из хвоста журнала.
+	wsServer := transport.NewServer()
+	hub := transport.NewHub()
+
+	engine, lastAt := restoreWorld(logger, cfg, battles, journal, wsServer, *replayNewConfig)
 
 	// Часы сервера не идут назад: команды в журнале упорядочены по времени,
 	// и повтор применяет события планировщика до времени каждой команды.
@@ -76,22 +83,32 @@ func main() {
 	// Снапшоты пишет отдельная горутина: симуляция только сериализует мир.
 	snapshots := persistence.NewSnapshotWriter(cfg.World.SnapshotPath,
 		func(err error) { logger.Printf("snapshot save: %v", err) })
+	snapshots.SetAfterWrite(func() error {
+		minSeq, ok := persistence.OldestSnapshotEventID(cfg.World.SnapshotPath)
+		if !ok {
+			return nil
+		}
+		removed, err := persistence.PruneJournal(cfg.World.JournalPath, minSeq)
+		if removed > 0 {
+			logger.Printf("journal pruned: removed %d segment(s) up to record %d", removed, minSeq)
+		}
+		return err
+	})
 	save := func() {
 		started := time.Now()
-		data, err := persistence.EncodeSnapshot(persistence.NewSnapshot(engine.World, nowUnix(), journal.LastSeq(), cfg.Hash))
+		seq := journal.LastSeq()
+		data, err := persistence.EncodeSnapshot(persistence.NewSnapshot(engine.World, nowUnix(), seq, cfg.Hash))
 		if err != nil {
 			logger.Printf("snapshot encode: %v", err)
 			return
 		}
+		if err := journal.Rotate(); err != nil {
+			logger.Printf("journal rotate: %v", err)
+		}
 		snapshots.Save(data)
 		logger.Printf("snapshot queued: %d KiB, last journal record %d, encoded in %v",
-			len(data)/1024, journal.LastSeq(), time.Since(started).Round(time.Microsecond))
+			len(data)/1024, seq, time.Since(started).Round(time.Microsecond))
 	}
-
-	// Сетевой край: у каждого соединения свои горутины чтения и записи;
-	// события сессий разбирает цикл ниже, реестр сессий принадлежит ему.
-	wsServer := transport.NewServer()
-	hub := transport.NewHub()
 
 	// Setup HTTP routes
 	http.HandleFunc("/ws", wsServer.HandleWebSocket)
@@ -150,7 +167,7 @@ func main() {
 				// В debugMode незнакомый игрок создаётся при входе: это
 				// изменение мира, оно пишется в журнал.
 				if !engine.HasPlayer(ev.Session.PlayerID) {
-					if _, err := journal.Append(now, ev.Session.PlayerID, sim.CmdJoinPlayer, nil); err != nil {
+					if _, err := journal.Append(now, ev.Session.PlayerID, sim.CmdJoinPlayer, "", nil); err != nil {
 						logger.Printf("session %d: join player %q: %v", ev.Session.ID, ev.Session.PlayerID, err)
 						ev.Session.SendAndClose(transport.EncodeError(transport.CodeJoinFailed, "join: server storage error"))
 						break
@@ -186,8 +203,7 @@ func main() {
 				switch {
 				case err != nil:
 					logger.Printf("session %d: command %s failed: %v", ev.Session.ID, cmd.Name, err)
-					ev.Reply(transport.EncodeCommandError(cmd.ID, transport.CodeCommandFailed,
-						fmt.Sprintf("command %s: %v", cmd.Name, err)), !readOnlyCommands[cmd.Name])
+					ev.Reply(encodeWorldReply(cmd.ID, cmd.Name, err), !readOnlyCommands[cmd.Name])
 				case readOnlyCommands[cmd.Name]:
 					// Данные - снимок; сериализует их горутина записи сессии.
 					ev.ReplyLater(replyType, reply)
@@ -211,16 +227,32 @@ func main() {
 	}
 }
 
+// errStopHistory останавливает чтение истории журнала на границе текущего
+// снапшота (дальше записи применяются к живому движку).
+var errStopHistory = errors.New("stop history replay")
+
+// encodeWorldReply формирует JSON-ответ для команды, меняющей мир. Используется
+// и в живом цикле, и при восстановлении памяти cmd_id из журнала.
+func encodeWorldReply(cmdID, cmdName string, err error) []byte {
+	if err != nil {
+		return transport.EncodeCommandError(cmdID, transport.CodeCommandFailed,
+			fmt.Sprintf("command %s: %v", cmdName, err))
+	}
+	return transport.EncodeReply(transport.MessageTypeAck, cmdID, nil)
+}
+
 // restoreWorld поднимает мир: снапшот + повтор журнала команд после него;
 // если данных нет совсем - новый мир и сразу его снапшот (журнал без
 // снапшота не повторить: генерация мира зависит от времени старта).
 // Останавливает сервер с подсказкой, если данные нельзя согласовать.
+// Если передан wsServer, также восстанавливает память последних cmd_id игроков
+// из хвоста журнала после самой старой хранимой копии снапшота.
 //
 // Returns: движок и серверное время последней повторённой команды (или
 // снапшота), от которого часы сервера не идут назад.
 func restoreWorld(logger *log.Logger, cfg *config.Config, battles *persistence.EventLog,
-	journal *persistence.Journal, replayNewConfig bool) (*sim.Engine, int64) {
-	const resetHint = "игра в тестовом режиме: чтобы начать новый мир, остановите сервер и удалите файлы мира в server/data/ (snapshot*.json, journal.jsonl, events.jsonl)"
+	journal *persistence.Journal, wsServer *transport.Server, replayNewConfig bool) (*sim.Engine, int64) {
+	const resetHint = "игра в тестовом режиме: чтобы начать новый мир, остановите сервер и удалите файлы мира в server/data/ (snapshot*.json, journal*.jsonl, events.jsonl)"
 
 	snap, from, skipped, err := persistence.LoadSnapshot(cfg.World.SnapshotPath)
 	for _, e := range skipped {
@@ -256,12 +288,45 @@ func restoreWorld(logger *log.Logger, cfg *config.Config, battles *persistence.E
 			"then change the configs; or start with -replay-new-config to replay with the new configs anyway", pending)
 	}
 
+	// Восстанавливаем память ответов по cmd_id из отрезка (oldest .. snap] на
+	// временном движке, не затрагивая живой мир и журнал боёв.
+	if wsServer != nil {
+		filterHash := cfg.Hash
+		if replayNewConfig {
+			filterHash = ""
+		}
+		if oldest, oldestFrom := persistence.LoadOldestSnapshot(cfg.World.SnapshotPath, snap.LastEventID, filterHash); oldest != nil {
+			histEngine := sim.NewEngine(cfg, oldest.World, persistence.NewEventLog(io.Discard))
+			var histCount int
+			_, histErr := persistence.ReadJournal(cfg.World.JournalPath, oldest.LastEventID, func(r persistence.JournalRecord) error {
+				if r.Seq > snap.LastEventID {
+					return errStopHistory
+				}
+				cmdErr := histEngine.ReplayRecord(r)
+				if r.CmdID != "" {
+					wsServer.RememberReply(r.Player, r.CmdID, encodeWorldReply(r.CmdID, r.Cmd, cmdErr))
+					histCount++
+				}
+				return nil
+			})
+			if histErr != nil && !errors.Is(histErr, errStopHistory) {
+				logger.Printf("cmd_id history replay from %s skipped: %v", oldestFrom, histErr)
+			} else if histCount > 0 {
+				logger.Printf("cmd_id history restored from %s: %d commands up to record %d", oldestFrom, histCount, snap.LastEventID)
+			}
+		}
+	}
+
 	lastAt := snap.ServerTimeUnix
 	var replayed, failed int
 	if _, err := persistence.ReadJournal(cfg.World.JournalPath, snap.LastEventID, func(r persistence.JournalRecord) error {
-		if err := engine.ReplayRecord(r); err != nil {
+		cmdErr := engine.ReplayRecord(r)
+		if cmdErr != nil {
 			// Команда закончилась ошибкой и в живом мире; повтор это воспроизводит.
 			failed++
+		}
+		if r.CmdID != "" && wsServer != nil {
+			wsServer.RememberReply(r.Player, r.CmdID, encodeWorldReply(r.CmdID, r.Cmd, cmdErr))
 		}
 		replayed++
 		lastAt = max(lastAt, r.At)
@@ -295,7 +360,7 @@ func executeCommand(e *sim.Engine, journal *persistence.Journal, playerID string
 	if !sim.IsWorldCommand(cmd.Name) {
 		return "", nil, fmt.Errorf("unknown command: %s", cmd.Name)
 	}
-	if _, err := journal.Append(now, playerID, cmd.Name, cmd.Data); err != nil {
+	if _, err := journal.Append(now, playerID, cmd.Name, cmd.ID, cmd.Data); err != nil {
 		return "", nil, fmt.Errorf("server storage error, command not executed: %w", err)
 	}
 	return transport.MessageTypeAck, nil, e.ApplyCommand(playerID, cmd.Name, cmd.Data, now)

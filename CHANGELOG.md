@@ -1,21 +1,30 @@
 # Changelog
 
+## [0.2.1] - 2026-12-26
+**Добавлено**:
+- сегментация журнала команд по снапшотам (`journal.<startSeq>.jsonl`) и автоматическая обрезка старых сегментов после записи снапшота (хранятся активный сегмент и хвост после самой старой из 3 хранимых копий снапшота)
+- сохранение `cmd_id` в журнале команд и восстановление памяти последних 64 `cmd_id` на игрока (с ответами `ack` или `command_failed`) при старте сервера из хвоста журнала после самой старой хранимой копии снапшота (формат снапшота не меняется)
+- в `client/index.html` автопереподключение при разрыве связи с нарастающей паузой (1, 2, 4, 8, 16, 30 с) и повтор неподтверждённых команд с тем же `cmd_id` не старше 1 минуты после получения `hello`
+
+**Технические детали**:
+- `persistence.Journal.Rotate`, `persistence.PruneJournal`, `persistence.OldestSnapshotEventID`, `persistence.LoadOldestSnapshot`, `persistence.SnapshotWriter.SetAfterWrite`; совместимость со старым однофайловым `journal.jsonl` при чтении и обрезке
+- `Journal.Append`, `syncIfDirty`, `Rotate`, `Close` синхронизированы через `fileMu`; `ReadJournal` пропускает сегменты целиком до `afterSeq`
+- `persistence.JournalRecord.CmdID` (`json:"cmd_id,omitempty"`), `persistence.Journal.Append` принимает `cmdID` (`""` для служебной записи `join_player`)
+- `transport.replyMemory.remember`, `transport.Server.RememberReply`; `restoreWorld` в `server/cmd/server/main.go` проигрывает участок `(oldest.LastEventID .. snap.LastEventID]` на временном `sim.Engine` (с `io.Discard`-логом боёв) и хвост `seq > snap.LastEventID` на живом движке, заполняя память ответов в порядке `seq`
+- в `client/index.html` добавлены очередь `pendingCommands`, очистка записей старше 60 с, управление ручным отключением (`manualDisconnect`) и обновление текста кнопки `#connect-btn`
+
 ## [0.2.0] - 2026-12-25
 **Изменено**:
 - ресурсы, здания и юнит в конфигах, сервере, тестах и debug-клиенте приведены к актуальным id из `documentation/entity-ids.md`: `wood/stone/iron` -> `concrete/plastic/metal`, `main/sawmill/farm/granary` -> `hq/rubble_crusher/greenhouse/food_store`, `infantry` -> `militia`
 - префикс id поселений изменён с `v` на `s` (`s1` и далее)
 - все упоминания варваров в конфигах, коде, логах, тестах и клиенте переведены на мародёров (`barbarian*` -> `marauder*`, `barbarian.go` -> `marauder.go`)
 - в `client/index.html` обновлены эмодзи ресурсов (с подсказками при наведении), лог вынесен в правую закреплённую колонку
-- обновлён `README.md` (убраны месторождения, обновлён пример конфига здания); зафиксировано правило согласования текста коммита в `CLAUDE.md` и `AGENTS.md`
+- обновлён `README.md` (убраны месторождения, обновлён пример конфига здания)
+- старые сейвы мира несовместимы с новыми id (требуется чистый старт)
 
 **Удалено**:
 - отменённая механика месторождений (`Cell.Deposits`, `HasDeposit`, `depositChancePerMille`, генерация в `generate.go`, приоритет клеток с месторождением в `SpawnPlayer`, `MapCell.Resource` и тип `deposit`, отображение в клиенте) и здание `mine` (`IsMine`, `parseBuildingKey`, `mine:<res>`)
 - неработающая кнопка `attack_nearest_camp` в `client/index.html`
-
-**Технические детали**:
-- обновлён комментарий в `production.go` (при переполнении склада добыча останавливается)
-- очищены устаревшие runtime-файлы мира в `server/data/` (при следующем запуске генерируется чистый мир с новыми id)
-- проверено `go -C server build ./...`, `go -C server test -count=1 ./...` и `go -C server test -race ./...`
 
 ## [0.1.5] - 2026-12-07
 **Добавлено**:

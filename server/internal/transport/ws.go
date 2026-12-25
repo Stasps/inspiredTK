@@ -182,6 +182,19 @@ func (s *Server) Events() <-chan Event {
 	return s.events
 }
 
+// RememberReply сохраняет готовый ответ выполненной команды cmdID игрока
+// playerID при восстановлении из журнала команд на старте сервера.
+// Parameters:
+//   - playerID: идентификатор игрока
+//   - cmdID: идентификатор команды клиента
+//   - reply: сериализованный JSON-ответ (ack или error)
+func (s *Server) RememberReply(playerID, cmdID string, reply []byte) {
+	if playerID == "" || cmdID == "" || len(reply) == 0 {
+		return
+	}
+	s.limiters.acquire(playerID, s.now()).replies.remember(cmdID, reply)
+}
+
 // HandleWebSocket обслуживает подключение; это горутина чтения сессии.
 // Игрок задаётся параметром ?player=<id> (без авторизации, только для
 // разработки); все команды сессии идут от его имени.

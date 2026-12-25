@@ -359,7 +359,7 @@
     <!-- Sticky header -->
     <div class="header">
         <span id="connection-status" class="disconnected">Отключено</span>
-        <button onclick="toggleConnection()">Подключить</button>
+        <button id="connect-btn" onclick="toggleConnection()">Подключить</button>
 
         <div class="header-item">
             <span class="header-label">👤 Игрок</span>
@@ -575,66 +575,174 @@
         const SETTLEMENT_COMMANDS = new Set(['upgrade_building', 'train_unit', 'add_resources', 'finish_now']);
 
         // ===== WebSocket connection =====
+        const RECONNECT_BASE_MS = 1000;
+        const RECONNECT_MAX_MS = 30000;
+        const CMD_RETRY_TTL_MS = 60000;
+
         let ws = null;
         let connected = false;
+        let manualDisconnect = false;
+        let reconnectAttempt = 0;
+        let reconnectTimer = null;
+        // Неподтверждённые команды: cmd_id -> { msg, sentAt } (sentAt в performance.now()).
+        const pendingCommands = new Map();
+
+        function updateConnectionUI(state) {
+            const status = document.getElementById('connection-status');
+            const btn = document.getElementById('connect-btn');
+            if (state === 'connected') {
+                status.textContent = 'Подключено';
+                status.className = 'connected';
+                if (btn) btn.textContent = 'Отключить';
+            } else if (state === 'reconnecting') {
+                status.textContent = 'Переподключение...';
+                status.className = 'disconnected';
+                if (btn) btn.textContent = 'Отключить';
+            } else {
+                status.textContent = 'Отключено';
+                status.className = 'disconnected';
+                if (btn) btn.textContent = 'Подключить';
+            }
+        }
+
+        function clearReconnectTimer() {
+            if (reconnectTimer !== null) {
+                clearTimeout(reconnectTimer);
+                reconnectTimer = null;
+            }
+        }
+
+        function scheduleReconnect() {
+            if (manualDisconnect || reconnectTimer !== null) return;
+            const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * (2 ** reconnectAttempt));
+            reconnectAttempt++;
+            updateConnectionUI('reconnecting');
+            log(`Переподключение через ${Math.round(delay / 1000)} с...`, 'error');
+            reconnectTimer = setTimeout(() => {
+                reconnectTimer = null;
+                connect();
+            }, delay);
+        }
+
+        function pruneExpiredPending(now) {
+            for (const [id, entry] of pendingCommands) {
+                if (now - entry.sentAt > CMD_RETRY_TTL_MS) {
+                    pendingCommands.delete(id);
+                }
+            }
+        }
+
+        function resendPendingCommands() {
+            const now = performance.now();
+            pruneExpiredPending(now);
+            let resent = 0;
+            let resentGetMap = false;
+            for (const entry of pendingCommands.values()) {
+                ws.send(JSON.stringify(entry.msg));
+                resent++;
+                if (entry.msg.cmd === 'get_map') resentGetMap = true;
+            }
+            if (resent > 0) {
+                log(`Повторено неподтверждённых команд: ${resent}`, 'success');
+            }
+            return resentGetMap;
+        }
 
         function toggleConnection() {
-            if (connected) {
+            if (connected || reconnectTimer !== null || (!manualDisconnect && ws && ws.readyState === WebSocket.CONNECTING)) {
                 disconnect();
             } else {
+                manualDisconnect = false;
+                reconnectAttempt = 0;
                 connect();
             }
         }
 
         function connect() {
-            const status = document.getElementById('connection-status');
+            clearReconnectTimer();
+            if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+                return;
+            }
+
+            if (reconnectAttempt > 0) {
+                updateConnectionUI('reconnecting');
+            }
 
             try {
-                ws = new WebSocket('ws://localhost:8080/ws?player=' + encodeURIComponent(playerId));
+                const socket = new WebSocket('ws://localhost:8080/ws?player=' + encodeURIComponent(playerId));
+                ws = socket;
 
-                ws.onopen = () => {
+                socket.onopen = () => {
+                    if (socket !== ws) return;
                     connected = true;
-                    status.textContent = 'Подключено';
-                    status.className = 'connected';
+                    updateConnectionUI('connected');
                     log('Подключено к серверу', 'success');
                 };
 
-                ws.onmessage = (event) => {
+                socket.onmessage = (event) => {
+                    if (socket !== ws) return;
                     const msg = JSON.parse(event.data);
                     handleMessage(msg);
                 };
 
-                ws.onclose = () => {
+                socket.onclose = () => {
+                    if (socket !== ws) return;
+                    ws = null;
                     connected = false;
                     stateFresh = false;
-                    status.textContent = 'Отключено';
-                    status.className = 'disconnected';
                     log('Соединение закрыто', 'error');
+                    if (manualDisconnect) {
+                        updateConnectionUI('disconnected');
+                    } else {
+                        scheduleReconnect();
+                    }
                 };
 
-                ws.onerror = (error) => {
+                socket.onerror = () => {
+                    if (socket !== ws) return;
                     log('Ошибка соединения', 'error');
                 };
 
             } catch (e) {
+                ws = null;
+                connected = false;
+                stateFresh = false;
                 log('Ошибка: ' + e.message, 'error');
+                if (manualDisconnect) {
+                    updateConnectionUI('disconnected');
+                } else {
+                    scheduleReconnect();
+                }
             }
         }
 
         function disconnect() {
-            if (ws) {
-                ws.close();
+            manualDisconnect = true;
+            reconnectAttempt = 0;
+            clearReconnectTimer();
+            const socket = ws;
+            ws = null;
+            connected = false;
+            stateFresh = false;
+            updateConnectionUI('disconnected');
+            if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
+                socket.close();
             }
         }
 
         function handleMessage(msg) {
+            if (msg.cmd_id) {
+                pendingCommands.delete(msg.cmd_id);
+            }
             if (msg.type === 'hello') {
+                reconnectAttempt = 0;
                 mySettlements = msg.data.settlements || [];
                 currentSettlementId = mySettlements.length > 0 ? mySettlements[0].id : null;
                 document.getElementById('player-id').textContent = msg.data.playerId;
                 const where = mySettlements.map(v => `${v.id} (${v.x}, ${v.y})`).join(', ') || 'нет';
                 log(`Игрок ${msg.data.playerId}, поселения: ${where}`, 'success');
-                if (currentPage === 'map') loadMap();
+                const resentGetMap = resendPendingCommands();
+                if (currentPage === 'map' && !resentGetMap) loadMap();
             } else if (msg.type === 'state') {
                 updateState(msg.data);
             } else if (msg.type === 'map') {
@@ -679,6 +787,9 @@
                 data: data
             };
 
+            const now = performance.now();
+            pruneExpiredPending(now);
+            pendingCommands.set(msg.cmd_id, { msg, sentAt: now });
             ws.send(JSON.stringify(msg));
         }
 

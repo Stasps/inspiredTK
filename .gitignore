@@ -2,7 +2,7 @@
 .tmp/
 .obsidian/
 AGENTS.md
-CLAUDE.md
+GEMINI.md
 modules/
 task.md
 TODO.md
@@ -16,4 +16,5 @@ server/data/snapshot.json
 server/data/snapshot.*.json
 server/data/snapshot.json.tmp
 server/data/journal.jsonl
+server/data/journal.*.jsonl
 server/data/events.jsonl
