@@ -84,7 +84,7 @@ func TestRepeatAfterError(t *testing.T) {
 	srv, url := startDedupServer(t, func(*Limits) {})
 	c := dial(t, url+"?player=alice")
 	id := sendCommand(t, c, "noop", nil)
-	nextCommand(t, srv).Reply(EncodeCommandError(id, CodeCommandFailed, "not enough wood"), true)
+	nextCommand(t, srv).Reply(EncodeCommandError(id, CodeCommandFailed, "not enough concrete"), true)
 	readError(t, c, CodeCommandFailed, id)
 
 	resend(t, c, id)

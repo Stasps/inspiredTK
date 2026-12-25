@@ -8,8 +8,8 @@ import (
 	"inspiredtk/server/internal/util"
 )
 
-// NewWorld генерирует новый мир по конфигу: карта mapSize x mapSize,
-// месторождения и лагеря варваров - детерминированно по seed из конфига.
+// NewWorld генерирует новый мир по конфигу: карта mapSize x mapSize
+// и лагеря мародёров - детерминированно по seed из конфига.
 // Parameters:
 //   - cfg: валидированные конфиги
 //   - now: серверное время создания мира
@@ -29,14 +29,7 @@ func NewWorld(cfg *config.Config, now int64) *domain.World {
 	}
 	for y := -half; y <= half; y++ {
 		for x := -half; x <= half; x++ {
-			cell := &domain.Cell{X: x, Y: y}
-			for _, rc := range cfg.Resources.Resources {
-				chance := cfg.World.DepositChancePerMille[rc.ID]
-				if chance > 0 && w.NextRandom(1000) < chance {
-					cell.Deposits = append(cell.Deposits, rc.ID)
-				}
-			}
-			w.Cells = append(w.Cells, cell)
+			w.Cells = append(w.Cells, &domain.Cell{X: x, Y: y})
 		}
 	}
 	spawnCamps(cfg, w, now)
@@ -46,7 +39,7 @@ func NewWorld(cfg *config.Config, now int64) *domain.World {
 func spawnCamps(cfg *config.Config, w *domain.World, now int64) {
 	count := cfg.World.CampCountMin +
 		int(w.NextRandom(int64(cfg.World.CampCountMax-cfg.World.CampCountMin+1)))
-	interval := cfg.World.BarbarianAttackIntervalHours * 3600
+	interval := cfg.World.MarauderAttackIntervalHours * 3600
 	for i := 0; i < count; i++ {
 		cell := findFreeCell(w)
 		if cell == nil {

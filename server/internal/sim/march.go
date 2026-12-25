@@ -19,7 +19,7 @@ func (e *Engine) provisionPerUnit(distMilli int64) int64 {
 }
 
 // SendMarch отправляет марш (атаку или набег) из поселения на клетку с лагерем
-// варваров или чужой поселением. Провиант списывается при отправке
+// мародёров или чужой поселением. Провиант списывается при отправке
 // (documentation/game-design.md, «Марши и провиант»).
 //
 // Returns: id созданного марша.
@@ -79,7 +79,7 @@ func (e *Engine) SendMarch(playerID, settlementID string, marchType domain.March
 		TargetSettlementID: targetSettlementID,
 		TargetCampID:       targetCampID,
 		DepartUnix:         now,
-		ArriveUnix:         now + util.TravelSeconds(distMilli, e.Cfg.UnitByID["infantry"].SpeedCellsPerHour),
+		ArriveUnix:         now + util.TravelSeconds(distMilli, e.Cfg.UnitByID["militia"].SpeedCellsPerHour),
 		ProvisionMilli:     provision,
 	})
 	return id, nil
@@ -162,7 +162,7 @@ func (e *Engine) resolveReturn(m *domain.March, now int64) {
 	}
 }
 
-// resolveCampBattle - прибытие марша игрока к лагерю варваров. При победе
+// resolveCampBattle - прибытие марша игрока к лагерю мародёров. При победе
 // выжившие забирают запас лагеря и идут домой.
 func (e *Engine) resolveCampBattle(m *domain.March, now int64) {
 	camp := e.World.Camps[m.TargetCampID]
@@ -182,8 +182,8 @@ func (e *Engine) resolveCampBattle(m *domain.March, now int64) {
 	e.sendSurvivorsHome(m, survivors, loot, now)
 }
 
-// resolveSettlementBattle - прибытие марша к поселению (варварская атака или PvP).
-// Выжившие варвары возвращаются в лагерь, выжившие игроки - домой.
+// resolveSettlementBattle - прибытие марша к поселению (мародёрская атака или PvP).
+// Выжившие мародёры возвращаются в лагерь, выжившие игроки - домой.
 func (e *Engine) resolveSettlementBattle(m *domain.March, now int64) {
 	v := e.World.Settlements[m.TargetSettlementID]
 	if v == nil {

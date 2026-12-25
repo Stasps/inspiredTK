@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.2.0] - 2026-12-25
+**Изменено**:
+- ресурсы, здания и юнит в конфигах, сервере, тестах и debug-клиенте приведены к актуальным id из `documentation/entity-ids.md`: `wood/stone/iron` -> `concrete/plastic/metal`, `main/sawmill/farm/granary` -> `hq/rubble_crusher/greenhouse/food_store`, `infantry` -> `militia`
+- префикс id поселений изменён с `v` на `s` (`s1` и далее)
+- все упоминания варваров в конфигах, коде, логах, тестах и клиенте переведены на мародёров (`barbarian*` -> `marauder*`, `barbarian.go` -> `marauder.go`)
+- в `client/index.html` обновлены эмодзи ресурсов (с подсказками при наведении), лог вынесен в правую закреплённую колонку
+- обновлён `README.md` (убраны месторождения, обновлён пример конфига здания); зафиксировано правило согласования текста коммита в `CLAUDE.md` и `AGENTS.md`
+
+**Удалено**:
+- отменённая механика месторождений (`Cell.Deposits`, `HasDeposit`, `depositChancePerMille`, генерация в `generate.go`, приоритет клеток с месторождением в `SpawnPlayer`, `MapCell.Resource` и тип `deposit`, отображение в клиенте) и здание `mine` (`IsMine`, `parseBuildingKey`, `mine:<res>`)
+- неработающая кнопка `attack_nearest_camp` в `client/index.html`
+
+**Технические детали**:
+- обновлён комментарий в `production.go` (при переполнении склада добыча останавливается)
+- очищены устаревшие runtime-файлы мира в `server/data/` (при следующем запуске генерируется чистый мир с новыми id)
+- проверено `go -C server build ./...`, `go -C server test -count=1 ./...` и `go -C server test -race ./...`
+
 ## [0.1.5] - 2026-12-07
 **Добавлено**:
 - после падения сервера мир восстанавливается до последней секунды перед падением: снапшот + повтор журнала команд

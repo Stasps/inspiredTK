@@ -511,9 +511,9 @@ func TestServerSessionLifecycle(t *testing.T) {
 	if join.Kind != EventJoin || join.Session == nil || join.Session.PlayerID != "alice" {
 		t.Fatalf("first event %+v, want join", join)
 	}
-	id := sendCommand(t, c, "upgrade_building", map[string]string{"building": "main"})
+	id := sendCommand(t, c, "upgrade_building", map[string]string{"building": "hq"})
 	cmd := nextEvent(t, srv)
-	if cmd.Kind != EventCommand || cmd.Session != join.Session || cmd.Command.ID != id || cmd.Command.Name != "upgrade_building" || cmd.Command.Data["building"] != "main" {
+	if cmd.Kind != EventCommand || cmd.Session != join.Session || cmd.Command.ID != id || cmd.Command.Name != "upgrade_building" || cmd.Command.Data["building"] != "hq" {
 		t.Fatalf("command event %+v", cmd)
 	}
 

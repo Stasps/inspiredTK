@@ -24,12 +24,12 @@ func TestTouchedByCommandsAndEvents(t *testing.T) {
 
 	e.PlayerState("p1", testT0+100)
 	wantTouched(t, e, "state read")
-	if err := e.StartConstruction("p2", v.ID, "main", testT0); err == nil {
+	if err := e.StartConstruction("p2", v.ID, "hq", testT0); err == nil {
 		t.Fatal("foreign settlement accepted")
 	}
 	wantTouched(t, e, "rejected command")
 
-	if err := e.StartConstruction("p1", v.ID, "main", testT0+100); err != nil {
+	if err := e.StartConstruction("p1", v.ID, "hq", testT0+100); err != nil {
 		t.Fatalf("construction: %v", err)
 	}
 	wantTouched(t, e, "start construction", "p1")
@@ -43,7 +43,7 @@ func TestHireFinishEvent(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
 	v.Buildings["barracks"] = 3
-	sec := e.Cfg.UnitByID["infantry"].TrainSeconds
+	sec := e.Cfg.UnitByID["militia"].TrainSeconds
 	if err := e.StartTraining("p1", v.ID, 1, testT0); err != nil {
 		t.Fatalf("train: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestRestoreSchedulesHireFinish(t *testing.T) {
 	v.TrainQueueRemaining = 2
 	v.TrainNextFinishUnix = testT0 + 10
 	restored := NewEngine(e.Cfg, e.World, e.events)
-	restored.Advance(testT0 + 10 + e.Cfg.UnitByID["infantry"].TrainSeconds)
+	restored.Advance(testT0 + 10 + e.Cfg.UnitByID["militia"].TrainSeconds)
 	if v.StationedInfantry != 2 {
 		t.Fatalf("infantry %d, want 2", v.StationedInfantry)
 	}
@@ -110,7 +110,7 @@ func TestChangedPlayersAppliesDueEventsFirst(t *testing.T) {
 		t.Fatalf("train: %v", err)
 	}
 
-	e.ChangedPlayers(arrive + e.Cfg.UnitByID["infantry"].TrainSeconds)
+	e.ChangedPlayers(arrive + e.Cfg.UnitByID["militia"].TrainSeconds)
 	if _, ok := e.World.Marches[id]; ok {
 		t.Fatal("due march was not applied")
 	}

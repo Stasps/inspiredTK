@@ -77,21 +77,21 @@ func TestJournalReplayGivesSameWorld(t *testing.T) {
 	r.cmd(testT0+3, "bob", CmdJoinPlayer, nil)
 	r.read(testT0 + 7)
 	alice, bob := r.settlement("alice"), r.settlement("bob")
-	r.cmd(testT0+10, "alice", "upgrade_building", map[string]any{"settlementId": alice, "building": "main"})
+	r.cmd(testT0+10, "alice", "upgrade_building", map[string]any{"settlementId": alice, "building": "hq"})
 	r.read(testT0 + 13)
 	r.read(testT0 + 29)
-	r.cmd(testT0+31, "bob", "add_resources", map[string]any{"settlementId": bob, "wood": 50, "nope": 1})
-	r.cmd(testT0+40, "bob", "add_resources", map[string]any{"settlementId": bob, "wood": 2000, "food": 300})
-	r.cmd(testT0+41, "alice", "train_unit", map[string]any{"settlementId": alice, "unit": "infantry", "count": 3})
+	r.cmd(testT0+31, "bob", "add_resources", map[string]any{"settlementId": bob, "concrete": 50, "nope": 1})
+	r.cmd(testT0+40, "bob", "add_resources", map[string]any{"settlementId": bob, "concrete": 2000, "food": 300})
+	r.cmd(testT0+41, "alice", "train_unit", map[string]any{"settlementId": alice, "unit": "militia", "count": 3})
 	r.cmd(testT0+77, "bob", "upgrade_building", map[string]any{"settlementId": bob, "building": "barracks"})
-	r.cmd(testT0+78, "bob", "upgrade_building", map[string]any{"settlementId": bob, "building": "farm"})
+	r.cmd(testT0+78, "bob", "upgrade_building", map[string]any{"settlementId": bob, "building": "greenhouse"})
 	for at := testT0 + 100; at < testT0+2000; at += 37 {
 		r.read(at)
 	}
-	r.cmd(testT0+1500, "alice", "upgrade_building", map[string]any{"settlementId": alice, "building": "farm"})
+	r.cmd(testT0+1500, "alice", "upgrade_building", map[string]any{"settlementId": alice, "building": "greenhouse"})
 	r.cmd(testT0+1600, "alice", "finish_now", map[string]any{"settlementId": alice})
 	r.cmd(testT0+1601, "bob", "finish_now", map[string]any{"settlementId": bob})
-	r.cmd(testT0+1602, "bob", "train_unit", map[string]any{"settlementId": bob, "unit": "infantry", "count": 5})
+	r.cmd(testT0+1602, "bob", "train_unit", map[string]any{"settlementId": bob, "unit": "militia", "count": 5})
 	r.cmd(testT0+2100, "alice", "skip_time", map[string]any{"seconds": 2 * 86400})
 	r.read(testT0 + 2101)
 	r.cmd(testT0+2200, "carol", CmdJoinPlayer, nil)
@@ -130,7 +130,7 @@ func TestReadDoesNotChangeWorld(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	e.Cfg.World.BaseProductionPerHour = 7
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	if err := e.StartConstruction("p1", v.ID, "main", testT0); err != nil {
+	if err := e.StartConstruction("p1", v.ID, "hq", testT0); err != nil {
 		t.Fatalf("start construction: %v", err)
 	}
 	before := worldJSON(t, e.World)
@@ -144,7 +144,7 @@ func TestReadDoesNotChangeWorld(t *testing.T) {
 	if s.BuildJob != nil {
 		t.Fatalf("snapshot still shows the finished construction: %+v", s.BuildJob)
 	}
-	if s.Resources["wood"].AmountMilli <= v.ResourcesMilli["wood"] {
-		t.Fatalf("snapshot resources not accrued: %d <= %d", s.Resources["wood"].AmountMilli, v.ResourcesMilli["wood"])
+	if s.Resources["concrete"].AmountMilli <= v.ResourcesMilli["concrete"] {
+		t.Fatalf("snapshot resources not accrued: %d <= %d", s.Resources["concrete"].AmountMilli, v.ResourcesMilli["concrete"])
 	}
 }

@@ -45,18 +45,11 @@ func (e *Engine) buildingProduction(key string, level int) (string, int64) {
 	if level <= 0 {
 		return "", 0
 	}
-	base, resource := parseBuildingKey(key)
-	bc, ok := e.Cfg.BuildingByID[base]
-	if !ok {
+	bc, ok := e.Cfg.BuildingByID[key]
+	if !ok || bc.ProductionResource == "" {
 		return "", 0
 	}
-	if !bc.IsMine {
-		resource = bc.ProductionResource
-	}
-	if resource == "" {
-		return "", 0
-	}
-	return resource, bc.Levels[level-1].ProductionPerHour
+	return bc.ProductionResource, bc.Levels[level-1].ProductionPerHour
 }
 
 // productionRate - производство поселения в час по каждому ресурсу: базовое
@@ -76,7 +69,7 @@ func (e *Engine) productionRate(v *domain.Settlement) map[string]int64 {
 
 // addCapped добавляет ресурс с обрезкой по вместимости склада своей категории
 // (продовольственный / непродовольственный, общий объём внутри категории).
-// Переполнение в MVP-0 обрезается; гниение - MVP-1.
+// При переполнении склада добыча останавливается (излишек не начисляется).
 func (e *Engine) addCapped(v *domain.Settlement, resourceID string, amountMilli int64) {
 	if amountMilli <= 0 {
 		return

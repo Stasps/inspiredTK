@@ -21,7 +21,7 @@ type BattleOutcome struct {
 // battleParams собирает параметры боя из конфигов (юнит MVP-0 - пехотинец,
 // стен в MVP-0 нет - модификатор обороны всегда «без стен»).
 func (e *Engine) battleParams() BattleParams {
-	uc := e.Cfg.UnitByID["infantry"]
+	uc := e.Cfg.UnitByID["militia"]
 	return BattleParams{
 		AttackStat:              uc.Attack,
 		DefenseStat:             uc.Defense,

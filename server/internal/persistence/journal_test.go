@@ -36,7 +36,7 @@ func openJournal(t *testing.T, path string) *persistence.Journal {
 func TestJournalAppendReopenContinues(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.jsonl")
 	j := openJournal(t, path)
-	if _, err := j.Append(100, "alice", "upgrade_building", map[string]any{"building": "main", "settlementId": "v1"}); err != nil {
+	if _, err := j.Append(100, "alice", "upgrade_building", map[string]any{"building": "hq", "settlementId": "s1"}); err != nil {
 		t.Fatalf("append: %v", err)
 	}
 	if _, err := j.Append(105, "bob", "skip_time", map[string]any{"seconds": float64(60)}); err != nil {

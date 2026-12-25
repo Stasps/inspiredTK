@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
-	"strings"
 
 	"inspiredtk/server/internal/config"
 	"inspiredtk/server/internal/domain"
@@ -107,14 +106,6 @@ func (e *Engine) logBattle(m *domain.March, defenderID string, defBefore int, ou
 	}
 }
 
-// parseBuildingKey разбирает ключ здания: "mine:iron" -> ("mine", "iron").
-func parseBuildingKey(key string) (base, resource string) {
-	if i := strings.IndexByte(key, ':'); i >= 0 {
-		return key[:i], key[i+1:]
-	}
-	return key, ""
-}
-
 func sortedKeys[V any](m map[string]V) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -165,13 +156,13 @@ func (e *Engine) CreatePlayer(id, name string, x, y, window1, window2 int, now i
 	for _, rc := range e.Cfg.Resources.Resources {
 		resources[rc.ID] = util.UnitsToMilli(e.Cfg.World.StartResources[rc.ID])
 	}
-	settlementID := e.newID("v")
+	settlementID := e.newID("s")
 	e.World.Settlements[settlementID] = &domain.Settlement{
 		ID:              settlementID,
 		PlayerID:        id,
 		X:               x,
 		Y:               y,
-		Buildings:       map[string]int{"main": 1},
+		Buildings:       map[string]int{"hq": 1},
 		ResourcesMilli:  resources,
 		LastSettledUnix: now,
 	}

@@ -25,7 +25,7 @@ func placeCamp(t *testing.T, e *Engine, x, y, army int) *domain.Camp {
 		X:          x,
 		Y:          y,
 		Infantry:   army,
-		StockMilli: map[string]int64{"wood": 300_000},
+		StockMilli: map[string]int64{"concrete": 300_000},
 	}
 	cell.CampID = camp.ID
 	e.World.Camps[camp.ID] = camp
@@ -148,8 +148,8 @@ func TestCampBattleVictoryLootAndReturn(t *testing.T) {
 	if v.StationedInfantry != 16 {
 		t.Fatalf("survivors must return home: %d", v.StationedInfantry)
 	}
-	if v.ResourcesMilli["wood"] != 500_000+300_000 {
-		t.Fatalf("loot must reach settlement storage: %d", v.ResourcesMilli["wood"])
+	if v.ResourcesMilli["concrete"] != 500_000+300_000 {
+		t.Fatalf("loot must reach settlement storage: %d", v.ResourcesMilli["concrete"])
 	}
 }
 
@@ -173,20 +173,20 @@ func TestMarchFailsWithoutTroopsOrFood(t *testing.T) {
 func TestSimultaneousSpendsDoNotDoubleCharge(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 0, 0, testT0)
-	v.Buildings = map[string]int{"main": 1, "barracks": 1}
-	// Дерева хватает либо на тренировку (100), либо на лесопилку (40), но не на дюп:
-	// ровно 100 дерева, железа на одного пехотинца.
-	v.ResourcesMilli = map[string]int64{"wood": 100_000, "stone": 10_000, "iron": 50_000, "food": 500_000}
+	v.Buildings = map[string]int{"hq": 1, "barracks": 1}
+	// Бетона хватает либо на тренировку (100), либо на дробилку (40), но не на дюп:
+	// ровно 100 бетона, металла на одного ополченца.
+	v.ResourcesMilli = map[string]int64{"concrete": 100_000, "plastic": 10_000, "metal": 50_000, "food": 500_000}
 
 	if err := e.StartTraining("p1", v.ID, 1, testT0); err != nil {
 		t.Fatalf("training: %v", err)
 	}
-	// Лесопилка больше не должна построиться: дерево уже потрачено.
-	if err := e.StartConstruction("p1", v.ID, "sawmill", testT0); err == nil {
-		t.Fatalf("construction must fail: wood already spent on training")
+	// Дробилка больше не должна построиться: бетон уже потрачен.
+	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err == nil {
+		t.Fatalf("construction must fail: concrete already spent on training")
 	}
-	if v.ResourcesMilli["wood"] != 0 {
-		t.Fatalf("wood charged twice: %d", v.ResourcesMilli["wood"])
+	if v.ResourcesMilli["concrete"] != 0 {
+		t.Fatalf("concrete charged twice: %d", v.ResourcesMilli["concrete"])
 	}
 	if v.BuildJob != nil {
 		t.Fatalf("failed construction left a build job")

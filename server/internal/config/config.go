@@ -39,7 +39,6 @@ type BuildingConfig struct {
 	ID                 string        `json:"id"`
 	MaxLevel           int           `json:"maxLevel"`
 	ProductionResource string        `json:"productionResource,omitempty"`
-	IsMine             bool          `json:"isMine,omitempty"`
 	Levels             []LevelConfig `json:"levels"`
 }
 
@@ -90,7 +89,7 @@ type WorldFile struct {
 	CampCountMax                 int              `json:"campCountMax"`
 	CampArmyMin                  int              `json:"campArmyMin"`
 	CampArmyMax                  int              `json:"campArmyMax"`
-	BarbarianAttackIntervalHours int64            `json:"barbarianAttackIntervalHours"`
+	MarauderAttackIntervalHours  int64            `json:"marauderAttackIntervalHours"`
 	SnapshotIntervalSeconds      int64            `json:"snapshotIntervalSeconds"`
 	SnapshotPath                 string           `json:"snapshotPath"`
 	EventLogPath                 string           `json:"eventLogPath"`
@@ -101,7 +100,6 @@ type WorldFile struct {
 	StorageCapacityFood          int64            `json:"storageCapacityFood"`
 	StorageCapacityNonFood       int64            `json:"storageCapacityNonFood"`
 	CampRewardStock              map[string]int64 `json:"campRewardStock"`
-	DepositChancePerMille        map[string]int64 `json:"depositChancePerMille"`
 	WindowHours                  int64            `json:"windowHours"`
 	WindowsPerPlayer             int              `json:"windowsPerPlayer"`
 }
@@ -258,9 +256,6 @@ func (c *Config) validateBuildings() error {
 			if _, ok := c.ResourceByID[b.ProductionResource]; !ok {
 				return fmt.Errorf("buildings.json: building %q: unknown production resource %q", b.ID, b.ProductionResource)
 			}
-			if b.IsMine {
-				return fmt.Errorf("buildings.json: building %q: mine must not fix productionResource (it comes from the deposit)", b.ID)
-			}
 		}
 		for i, lvl := range b.Levels {
 			if lvl.Level != i+1 {
@@ -362,8 +357,8 @@ func (c *Config) validateWorld() error {
 	if w.CampArmyMin <= 0 || w.CampArmyMax < w.CampArmyMin {
 		return fmt.Errorf("world.json: invalid camp army range %d..%d", w.CampArmyMin, w.CampArmyMax)
 	}
-	if w.BarbarianAttackIntervalHours <= 0 {
-		return fmt.Errorf("world.json: barbarianAttackIntervalHours must be positive")
+	if w.MarauderAttackIntervalHours <= 0 {
+		return fmt.Errorf("world.json: marauderAttackIntervalHours must be positive")
 	}
 	if w.SnapshotIntervalSeconds <= 0 {
 		return fmt.Errorf("world.json: snapshotIntervalSeconds must be positive")
@@ -388,14 +383,6 @@ func (c *Config) validateWorld() error {
 	}
 	if err := c.validateCost("world.json", "campRewardStock", w.CampRewardStock); err != nil {
 		return err
-	}
-	for resID, chance := range w.DepositChancePerMille {
-		if _, ok := c.ResourceByID[resID]; !ok {
-			return fmt.Errorf("world.json: depositChancePerMille references unknown resource %q", resID)
-		}
-		if chance < 0 || chance > 1000 {
-			return fmt.Errorf("world.json: depositChancePerMille for %q out of range [0, 1000]", resID)
-		}
 	}
 	return nil
 }

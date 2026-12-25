@@ -8,17 +8,17 @@ import (
 func validConfig() *Config {
 	return &Config{
 		Resources: ResourcesFile{Resources: []ResourceConfig{
-			{ID: "wood", Category: "nonfood"},
+			{ID: "concrete", Category: "nonfood"},
 			{ID: "food", Category: "food"},
 		}},
 		Buildings: BuildingsFile{Buildings: []BuildingConfig{
 			{
-				ID: "sawmill", MaxLevel: 1, ProductionResource: "wood",
-				Levels: []LevelConfig{{Level: 1, Cost: map[string]int64{"wood": 10}, BuildSeconds: 10, ProductionPerHour: 5}},
+				ID: "rubble_crusher", MaxLevel: 1, ProductionResource: "concrete",
+				Levels: []LevelConfig{{Level: 1, Cost: map[string]int64{"concrete": 10}, BuildSeconds: 10, ProductionPerHour: 5}},
 			},
 		}},
 		Units: UnitsFile{Units: []UnitConfig{
-			{ID: "infantry", Attack: 10, Defense: 10, SpeedCellsPerHour: 6, Cost: map[string]int64{"wood": 100}, TrainSeconds: 30, Slots: 1},
+			{ID: "militia", Attack: 10, Defense: 10, SpeedCellsPerHour: 6, Cost: map[string]int64{"concrete": 100}, TrainSeconds: 30, Slots: 1},
 		}},
 		Combat: CombatFile{
 			DefenseModifierNoWallsPerMille:   1500,
@@ -36,15 +36,14 @@ func validConfig() *Config {
 			CampCountMax:                 10,
 			CampArmyMin:                  10,
 			CampArmyMax:                  50,
-			BarbarianAttackIntervalHours: 24,
+			MarauderAttackIntervalHours:  24,
 			SnapshotIntervalSeconds:      300,
 			SnapshotPath:                 "data/snapshot.json",
 			EventLogPath:                 "data/events.jsonl",
 			JournalPath:                  "data/journal.jsonl",
-			StartResources:               map[string]int64{"wood": 500, "food": 500},
+			StartResources:               map[string]int64{"concrete": 500, "food": 500},
 			StorageCapacityFood:          1000,
 			StorageCapacityNonFood:       1000,
-			DepositChancePerMille:        map[string]int64{"wood": 400},
 			WindowHours:                  3,
 			WindowsPerPlayer:             2,
 		},
@@ -65,7 +64,7 @@ func TestValidateAcceptsValidConfig(t *testing.T) {
 
 func TestValidateDuplicateResourceID(t *testing.T) {
 	cfg := validConfig()
-	cfg.Resources.Resources = append(cfg.Resources.Resources, ResourceConfig{ID: "wood", Category: "food"})
+	cfg.Resources.Resources = append(cfg.Resources.Resources, ResourceConfig{ID: "concrete", Category: "food"})
 	err := cfg.Validate()
 	if err == nil || !strings.Contains(err.Error(), "duplicate resource id") {
 		t.Fatalf("want duplicate resource id error, got %v", err)

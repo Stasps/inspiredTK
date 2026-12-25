@@ -1,8 +1,8 @@
 {
   "resources": [
-    { "id": "wood", "category": "nonfood" },
-    { "id": "stone", "category": "nonfood" },
-    { "id": "iron", "category": "nonfood" },
+    { "id": "concrete", "category": "nonfood" },
+    { "id": "plastic", "category": "nonfood" },
+    { "id": "metal", "category": "nonfood" },
     { "id": "food", "category": "food" }
   ]
 }

@@ -14,21 +14,10 @@ const (
 
 // Cell - клетка карты мира.
 type Cell struct {
-	X            int      `json:"x"`
-	Y            int      `json:"y"`
-	Deposits     []string `json:"deposits"`
-	SettlementID string   `json:"settlementId,omitempty"`
-	CampID       string   `json:"campId,omitempty"`
-}
-
-// HasDeposit сообщает, есть ли на клетке месторождение ресурса.
-func (c *Cell) HasDeposit(resourceID string) bool {
-	for _, d := range c.Deposits {
-		if d == resourceID {
-			return true
-		}
-	}
-	return false
+	X            int    `json:"x"`
+	Y            int    `json:"y"`
+	SettlementID string `json:"settlementId,omitempty"`
+	CampID       string `json:"campId,omitempty"`
 }
 
 // Player - аккаунт игрока. Windows - часы начала боевых окон (UTC), каждое
@@ -121,7 +110,7 @@ type March struct {
 	EventID string `json:"eventId,omitempty"`
 }
 
-// Camp - статичный лагерь варваров (PvE, MVP-0).
+// Camp - статичный лагерь мародёров (PvE, MVP-0).
 type Camp struct {
 	ID                  string           `json:"id"`
 	X                   int              `json:"x"`

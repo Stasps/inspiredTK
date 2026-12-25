@@ -12,7 +12,7 @@ import (
 )
 
 // SkipTime advances server time by shifting all world timers backward.
-// Used for debug time skip: construction, training, marches, and barbarian
+// Used for debug time skip: construction, training, marches, and marauder
 // scheduler timers are shifted. Resource accrual is lazy (settle from
 // LastSettledUnix), so shifting LastSettledUnix also accrues resources
 // for the skipped period.
@@ -75,7 +75,6 @@ type BuildingInfo struct {
 }
 
 // AvailableBuildings returns all buildings from config with their settlement state.
-// Mines (isMine) are expanded into one element per cell deposit: "mine:stone", etc.
 // Does not change the settlement.
 //
 // Parameters:
@@ -83,42 +82,29 @@ type BuildingInfo struct {
 //
 // Returns: slice of BuildingInfo for all buildings.
 func (e *Engine) AvailableBuildings(v *domain.Settlement) []BuildingInfo {
-	cell := e.World.CellAt(v.X, v.Y)
 	infos := make([]BuildingInfo, 0, len(e.Cfg.Buildings.Buildings))
 	for _, bc := range e.Cfg.Buildings.Buildings {
-		keys := []string{bc.ID}
-		if bc.IsMine {
-			keys = keys[:0]
-			if cell != nil {
-				for _, dep := range cell.Deposits {
-					keys = append(keys, bc.ID+":"+dep)
-				}
-			}
+		level := v.Buildings[bc.ID]
+		info := BuildingInfo{
+			ID:       bc.ID,
+			Level:    level,
+			MaxLevel: bc.MaxLevel,
 		}
-		for _, key := range keys {
-			level := v.Buildings[key]
-			info := BuildingInfo{
-				ID:       key,
-				Level:    level,
-				MaxLevel: bc.MaxLevel,
-			}
-			if level < bc.MaxLevel {
-				info.Cost = bc.Levels[level].Cost
-			}
-			infos = append(infos, info)
+		if level < bc.MaxLevel {
+			info.Cost = bc.Levels[level].Cost
 		}
+		infos = append(infos, info)
 	}
 	return infos
 }
 
 // MapCell represents a map cell for client display.
 type MapCell struct {
-	X        int    `json:"x"`
-	Y        int    `json:"y"`
-	Type     string `json:"type"` // "settlement", "camp", "deposit"
-	ID       string `json:"id,omitempty"`
-	Owner    string `json:"owner,omitempty"`
-	Resource string `json:"resource,omitempty"` // for deposit: wood, stone, iron
+	X     int    `json:"x"`
+	Y     int    `json:"y"`
+	Type  string `json:"type"` // "settlement", "camp"
+	ID    string `json:"id,omitempty"`
+	Owner string `json:"owner,omitempty"`
 }
 
 // MaxMapAreaSide - предельная сторона запрашиваемой области карты в клетках.
@@ -168,9 +154,6 @@ func (e *Engine) GetMapArea(x1, y1, x2, y2 int) (*MapArea, error) {
 			case c.CampID != "":
 				mc.Type = "camp"
 				mc.ID = c.CampID
-			case len(c.Deposits) > 0:
-				mc.Type = "deposit"
-				mc.Resource = c.Deposits[0]
 			default:
 				continue
 			}
@@ -217,13 +200,12 @@ func (e *Engine) AddResources(playerID, settlementID string, amounts map[string]
 
 // UpgradeBuilding queues building upgrade.
 // Level increases after construction time; finish_now (InstantComplete)
-// completes it immediately in test mode. Building key is config ID;
-// for mines - "mine:<resource>" by cell deposit.
+// completes it immediately in test mode. Building key is config ID.
 //
 // Parameters:
 //   - playerID: player issuing the command
 //   - settlementID: settlement identifier
-//   - buildingID: building config ID or "mine:<resource>" for mines
+//   - buildingID: building config ID
 //   - now: server time of the command
 //
 // Returns: error if settlement not found or not owned by the player, or

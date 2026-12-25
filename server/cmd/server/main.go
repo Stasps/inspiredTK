@@ -240,7 +240,7 @@ func restoreWorld(logger *log.Logger, cfg *config.Config, battles *persistence.E
 		if err := persistence.SaveSnapshot(cfg.World.SnapshotPath, persistence.NewSnapshot(engine.World, now, 0, cfg.Hash)); err != nil {
 			logger.Fatalf("initial snapshot: %v", err)
 		}
-		logger.Printf("new world generated: %dx%d, %d barbarian camps", engine.World.MapSize, engine.World.MapSize, len(engine.World.Camps))
+		logger.Printf("new world generated: %dx%d, %d marauder camps", engine.World.MapSize, engine.World.MapSize, len(engine.World.Camps))
 		return engine, now
 	}
 

@@ -78,28 +78,28 @@ func TestCommandsRejectForeignSettlement(t *testing.T) {
 	e.Cfg.World.DebugMode = true
 	mine := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
 	foreign := newPlayerSettlement(t, e, "p2", -10, -10, testT0)
-	woodBefore := foreign.ResourcesMilli["wood"]
+	concreteBefore := foreign.ResourcesMilli["concrete"]
 
-	if err := e.AddResources("p1", foreign.ID, map[string]int64{"wood": 100}, testT0); err == nil {
+	if err := e.AddResources("p1", foreign.ID, map[string]int64{"concrete": 100}, testT0); err == nil {
 		t.Fatal("add_resources to a foreign settlement accepted")
 	}
-	if err := e.UpgradeBuilding("p1", foreign.ID, "main", testT0); err == nil {
+	if err := e.UpgradeBuilding("p1", foreign.ID, "hq", testT0); err == nil {
 		t.Fatal("upgrade_building in a foreign settlement accepted")
 	}
-	if err := e.TrainUnits("p1", foreign.ID, "infantry", 1, testT0); err == nil {
+	if err := e.TrainUnits("p1", foreign.ID, "militia", 1, testT0); err == nil {
 		t.Fatal("train_unit in a foreign settlement accepted")
 	}
 	if err := e.InstantComplete("p1", foreign.ID, testT0); err == nil {
 		t.Fatal("finish_now in a foreign settlement accepted")
 	}
-	if foreign.BuildJob != nil || foreign.TrainQueueRemaining != 0 || foreign.ResourcesMilli["wood"] != woodBefore {
+	if foreign.BuildJob != nil || foreign.TrainQueueRemaining != 0 || foreign.ResourcesMilli["concrete"] != concreteBefore {
 		t.Fatalf("foreign settlement changed: %+v", foreign)
 	}
 
-	if err := e.AddResources("p1", mine.ID, map[string]int64{"wood": 100}, testT0); err != nil {
+	if err := e.AddResources("p1", mine.ID, map[string]int64{"concrete": 100}, testT0); err != nil {
 		t.Fatalf("add_resources to own settlement: %v", err)
 	}
-	if err := e.UpgradeBuilding("p1", mine.ID, "main", testT0); err != nil {
+	if err := e.UpgradeBuilding("p1", mine.ID, "hq", testT0); err != nil {
 		t.Fatalf("upgrade_building in own settlement: %v", err)
 	}
 }
@@ -150,7 +150,7 @@ func TestPlayerStateMarches(t *testing.T) {
 func TestPlayerStateIsSnapshot(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	if err := e.StartConstruction("p1", v.ID, "main", testT0); err != nil {
+	if err := e.StartConstruction("p1", v.ID, "hq", testT0); err != nil {
 		t.Fatalf("start construction: %v", err)
 	}
 	st := e.PlayerState("p1", testT0)
@@ -158,7 +158,7 @@ func TestPlayerStateIsSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	v.ResourcesMilli["wood"] += 5000
+	v.ResourcesMilli["concrete"] += 5000
 	v.BuildJob.TargetLevel = 99
 	v.StationedInfantry = 42
 	after, err := json.Marshal(st)
@@ -171,12 +171,12 @@ func TestPlayerStateIsSnapshot(t *testing.T) {
 }
 
 // Скорость производства в состоянии совпадает с тем, что реально начисляется
-// за час, включая шахту.
+// за час.
 func TestProductionRateMatchesAccrual(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	e.Cfg.World.BaseProductionPerHour = 7
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	v.Buildings["mine:iron"] = 1
+	v.Buildings["rubble_crusher"] = 1
 	for resID := range v.ResourcesMilli {
 		v.ResourcesMilli[resID] = 0
 	}

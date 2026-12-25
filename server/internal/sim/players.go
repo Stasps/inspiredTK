@@ -54,31 +54,23 @@ func (e *Engine) JoinPlayer(playerID string, now int64) (*PlayerInfo, error) {
 }
 
 // SpawnPlayer создаёт игрока на ближайшей к центру карты (0,0) свободной
-// клетке. Клетка с месторождением предпочтительнее, чтобы шахта была
-// доступна сразу; если таких нет - любая свободная.
+// клетке.
 func (e *Engine) SpawnPlayer(id, name string, now int64) error {
-	bestDeposit, bestFree := -1, -1
-	var bestDepositDist, bestFreeDist int64
+	bestFree := -1
+	var bestFreeDist int64
 	for i, c := range e.World.Cells {
 		if c.SettlementID != "" || c.CampID != "" {
 			continue
 		}
 		d := int64(c.X)*int64(c.X) + int64(c.Y)*int64(c.Y)
-		if len(c.Deposits) > 0 && (bestDeposit < 0 || d < bestDepositDist) {
-			bestDeposit, bestDepositDist = i, d
-		}
 		if bestFree < 0 || d < bestFreeDist {
 			bestFree, bestFreeDist = i, d
 		}
 	}
-	idx := bestDeposit
-	if idx < 0 {
-		idx = bestFree
-	}
-	if idx < 0 {
+	if bestFree < 0 {
 		return fmt.Errorf("player %q: no free cell on the map", id)
 	}
-	c := e.World.Cells[idx]
+	c := e.World.Cells[bestFree]
 	return e.CreatePlayer(id, name, c.X, c.Y, defaultWindow1, defaultWindow2, now)
 }
 

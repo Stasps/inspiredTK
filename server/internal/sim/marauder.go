@@ -9,15 +9,15 @@ import (
 )
 
 // actCamp - PvE-логика лагеря по событию camp_act: лагерь атакует случайное
-// поселение раз в barbarianAttackIntervalHours, отправка марша - только
+// поселение раз в marauderAttackIntervalHours, отправка марша - только
 // внутри боевых окон игрока-владельца цели (documentation/game-design.md, «PvE»).
 // После действия лагерь сам ставит своё следующее событие.
 func (e *Engine) actCamp(camp *domain.Camp, now int64) {
 	if camp.TargetSettlementID == "" && now >= camp.NextAttackUnix && camp.Infantry > 0 {
-		e.scheduleBarbarianAttack(camp, now)
+		e.scheduleMarauderAttack(camp, now)
 	}
 	if camp.TargetSettlementID != "" && now >= camp.ScheduledDepartUnix {
-		e.launchBarbarianAttack(camp, now)
+		e.launchMarauderAttack(camp, now)
 	}
 	e.armCamp(camp, now)
 }
@@ -43,8 +43,8 @@ func (e *Engine) armCamp(camp *domain.Camp, now int64) {
 	camp.EventID = e.schedule(domain.EventCampAct, camp.ID, at)
 }
 
-func (e *Engine) scheduleBarbarianAttack(camp *domain.Camp, now int64) {
-	target := e.pickBarbarianTarget()
+func (e *Engine) scheduleMarauderAttack(camp *domain.Camp, now int64) {
+	target := e.pickMarauderTarget()
 	if target == nil {
 		// Деревень нет: повторить попытку через час.
 		camp.NextAttackUnix = now + 3600
@@ -59,10 +59,10 @@ func (e *Engine) scheduleBarbarianAttack(camp *domain.Camp, now int64) {
 	camp.ScheduledDepartUnix = nextWindowStart(player.Windows, e.Cfg.World.WindowHours, now)
 }
 
-func (e *Engine) launchBarbarianAttack(camp *domain.Camp, now int64) {
+func (e *Engine) launchMarauderAttack(camp *domain.Camp, now int64) {
 	v := e.World.Settlements[camp.TargetSettlementID]
 	camp.TargetSettlementID = ""
-	camp.NextAttackUnix = now + e.Cfg.World.BarbarianAttackIntervalHours*3600
+	camp.NextAttackUnix = now + e.Cfg.World.MarauderAttackIntervalHours*3600
 	if v == nil {
 		return
 	}
@@ -85,11 +85,11 @@ func (e *Engine) launchBarbarianAttack(camp *domain.Camp, now int64) {
 
 func (e *Engine) travelSeconds(fromX, fromY, toX, toY int) int64 {
 	distMilli := util.DistanceMilli(fromX, fromY, toX, toY)
-	return util.TravelSeconds(distMilli, e.Cfg.UnitByID["infantry"].SpeedCellsPerHour)
+	return util.TravelSeconds(distMilli, e.Cfg.UnitByID["militia"].SpeedCellsPerHour)
 }
 
-// pickBarbarianTarget выбирает случайную поселение детерминированным RNG мира.
-func (e *Engine) pickBarbarianTarget() *domain.Settlement {
+// pickMarauderTarget выбирает случайную поселение детерминированным RNG мира.
+func (e *Engine) pickMarauderTarget() *domain.Settlement {
 	if len(e.World.Settlements) == 0 {
 		return nil
 	}

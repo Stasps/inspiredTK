@@ -82,7 +82,7 @@ func TestBattleNoDefenders(t *testing.T) {
 	}
 }
 
-func TestBarbarianAttacksOnlyInsidePlayerWindows(t *testing.T) {
+func TestMarauderAttacksOnlyInsidePlayerWindows(t *testing.T) {
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
 	e := newTestEngine(t, base)
 	v := newPlayerSettlement(t, e, "p1", 50, 50, base)
@@ -127,7 +127,7 @@ func TestBarbarianAttacksOnlyInsidePlayerWindows(t *testing.T) {
 		}
 	}
 	if march == nil || march.Infantry != army || march.TargetSettlementID != v.ID {
-		t.Fatalf("barbarian march: %+v", march)
+		t.Fatalf("marauder march: %+v", march)
 	}
 	if camp.NextAttackUnix-camp.ScheduledDepartUnix != 24*3600 {
 		t.Fatalf("next attack must be scheduled 24h later: %d", camp.NextAttackUnix-camp.ScheduledDepartUnix)

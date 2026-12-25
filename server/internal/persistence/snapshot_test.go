@@ -19,39 +19,39 @@ func testWorld() *domain.World {
 		EventSeq:   2,
 		Events: []*domain.ScheduledEvent{
 			{ID: "e2", Seq: 2, Kind: domain.EventMarchArrive, EntityType: "march", EntityID: "m1", FireUnix: 1_700_000_600},
-			{ID: "e1", Seq: 1, Kind: domain.EventBuildFinish, EntityType: "settlement", EntityID: "v1", FireUnix: 1_700_010_000},
+			{ID: "e1", Seq: 1, Kind: domain.EventBuildFinish, EntityType: "settlement", EntityID: "s1", FireUnix: 1_700_010_000},
 		},
 		CreatedUnix: 1_700_000_000,
 		MapSize:     2,
 		Cells: []*domain.Cell{
-			{X: 0, Y: 0, Deposits: []string{"wood"}},
+			{X: 0, Y: 0},
 			{X: 1, Y: 0},
-			{X: 0, Y: 1, SettlementID: "v1"},
+			{X: 0, Y: 1, SettlementID: "s1"},
 			{X: 1, Y: 1, CampID: "c1"},
 		},
 		Players: map[string]*domain.Player{
-			"p1": {ID: "p1", Name: "P1", Windows: [2]int{10, 19}, SettlementIDs: []string{"v1"}},
+			"p1": {ID: "p1", Name: "P1", Windows: [2]int{10, 19}, SettlementIDs: []string{"s1"}},
 		},
 		Settlements: map[string]*domain.Settlement{
-			"v1": {
-				ID: "v1", PlayerID: "p1", X: 0, Y: 1,
-				Buildings:           map[string]int{"main": 1, "sawmill": 2},
-				ResourcesMilli:      map[string]int64{"wood": 510_000, "food": 999_999},
+			"s1": {
+				ID: "s1", PlayerID: "p1", X: 0, Y: 1,
+				Buildings:           map[string]int{"hq": 1, "rubble_crusher": 2},
+				ResourcesMilli:      map[string]int64{"concrete": 510_000, "food": 999_999},
 				LastSettledUnix:     1_700_003_600,
-				BuildJob:            &domain.BuildJob{BuildingKey: "farm", TargetLevel: 1, FinishUnix: 1_700_010_000, EventID: "e1"},
+				BuildJob:            &domain.BuildJob{BuildingKey: "greenhouse", TargetLevel: 1, FinishUnix: 1_700_010_000, EventID: "e1"},
 				TrainQueueRemaining: 2,
 				TrainNextFinishUnix: 1_700_004_000,
 				StationedInfantry:   5,
 			},
 		},
 		Camps: map[string]*domain.Camp{
-			"c1": {ID: "c1", X: 1, Y: 1, Infantry: 25, StockMilli: map[string]int64{"wood": 300_000}, NextAttackUnix: 1_700_086_400},
+			"c1": {ID: "c1", X: 1, Y: 1, Infantry: 25, StockMilli: map[string]int64{"concrete": 300_000}, NextAttackUnix: 1_700_086_400},
 		},
 		Marches: map[string]*domain.March{
 			"m1": {
 				ID: "m1", PlayerID: "p1", Type: domain.MarchAttack, Infantry: 4,
 				FromX: 0, FromY: 1, ToX: 1, ToY: 1,
-				OriginSettlementID: "v1", TargetCampID: "c1",
+				OriginSettlementID: "s1", TargetCampID: "c1",
 				DepartUnix: 1_700_000_000, ArriveUnix: 1_700_000_600, ProvisionMilli: 40_000, EventID: "e2",
 			},
 		},

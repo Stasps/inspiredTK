@@ -1,11 +1,11 @@
 {
   "units": [
     {
-      "id": "infantry",
+      "id": "militia",
       "attack": 10,
       "defense": 10,
       "speedCellsPerHour": 6,
-      "cost": { "wood": 100, "iron": 50 },
+      "cost": { "concrete": 100, "metal": 50 },
       "trainSeconds": 30,
       "slots": 1
     }

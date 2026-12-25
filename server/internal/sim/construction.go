@@ -8,8 +8,7 @@ import (
 )
 
 // StartConstruction ставит улучшение здания в очередь строительства.
-// Ключ здания - id из конфига; для шахты - "mine:<resource>" по месторождению
-// клетки (механика шахты зафиксирована в documentation/game-design.md).
+// Ключ здания - id из конфига.
 func (e *Engine) StartConstruction(playerID, settlementID, buildingKey string, now int64) error {
 	v, err := e.ownedSettlement(playerID, settlementID)
 	if err != nil {
@@ -21,10 +20,9 @@ func (e *Engine) StartConstruction(playerID, settlementID, buildingKey string, n
 // startConstruction - тело StartConstruction без проверки владения
 // (используется также командой upgrade_building от транспорта).
 func (e *Engine) startConstruction(v *domain.Settlement, buildingKey string, now int64) error {
-	base, resource := parseBuildingKey(buildingKey)
-	bc, ok := e.Cfg.BuildingByID[base]
+	bc, ok := e.Cfg.BuildingByID[buildingKey]
 	if !ok {
-		return fmt.Errorf("unknown building %q", base)
+		return fmt.Errorf("unknown building %q", buildingKey)
 	}
 	e.applyConstruction(v, now)
 	if v.BuildJob != nil {
@@ -33,18 +31,6 @@ func (e *Engine) startConstruction(v *domain.Settlement, buildingKey string, now
 	current := v.Buildings[buildingKey]
 	if current >= bc.MaxLevel {
 		return fmt.Errorf("settlement %s: building %q already at max level %d", v.ID, buildingKey, bc.MaxLevel)
-	}
-	if bc.IsMine {
-		if resource == "" {
-			return fmt.Errorf("settlement %s: mine requires a deposit resource, e.g. \"mine:stone\"", v.ID)
-		}
-		if _, ok := e.Cfg.ResourceByID[resource]; !ok {
-			return fmt.Errorf("settlement %s: unknown deposit resource %q", v.ID, resource)
-		}
-		cell := e.World.CellAt(v.X, v.Y)
-		if cell == nil || !cell.HasDeposit(resource) {
-			return fmt.Errorf("settlement %s: no %s deposit at (%d,%d)", v.ID, resource, v.X, v.Y)
-		}
 	}
 	target := current + 1
 	lvl := bc.Levels[target-1]
@@ -68,8 +54,8 @@ func (e *Engine) startConstruction(v *domain.Settlement, buildingKey string, now
 // главного здания (фактор в промилле из конфига).
 func (e *Engine) effectiveBuildSeconds(v *domain.Settlement, baseSeconds int64) int64 {
 	factor := int64(1000)
-	if mainLevel := v.Buildings["main"]; mainLevel > 0 {
-		if mc, ok := e.Cfg.BuildingByID["main"]; ok {
+	if mainLevel := v.Buildings["hq"]; mainLevel > 0 {
+		if mc, ok := e.Cfg.BuildingByID["hq"]; ok {
 			if f := mc.Levels[mainLevel-1].BuildFactorPerMille; f > 0 {
 				factor = f
 			}
@@ -129,8 +115,7 @@ func (e *Engine) slotsCapacity(v *domain.Settlement) int {
 		if level <= 0 {
 			continue
 		}
-		base, _ := parseBuildingKey(key)
-		bc, ok := e.Cfg.BuildingByID[base]
+		bc, ok := e.Cfg.BuildingByID[key]
 		if !ok {
 			continue
 		}
@@ -163,7 +148,7 @@ func (e *Engine) startTraining(v *domain.Settlement, count int, now int64) error
 	if v.StationedInfantry+v.TrainQueueRemaining+count > e.slotsCapacity(v) {
 		return fmt.Errorf("settlement %s: not enough unit slots", v.ID)
 	}
-	uc := e.Cfg.UnitByID["infantry"]
+	uc := e.Cfg.UnitByID["militia"]
 	e.settle(v, now)
 	if err := e.spend(v, uc.Cost, int64(count)); err != nil {
 		return err
@@ -182,13 +167,13 @@ func (e *Engine) startTraining(v *domain.Settlement, count int, now int64) error
 // applyTraining при чтении, а клиент - сам по unitSeconds, поэтому события на
 // каждого юнита нет.
 func (e *Engine) scheduleTrainingEnd(v *domain.Settlement) {
-	end := v.TrainNextFinishUnix + int64(v.TrainQueueRemaining-1)*e.Cfg.UnitByID["infantry"].TrainSeconds
+	end := v.TrainNextFinishUnix + int64(v.TrainQueueRemaining-1)*e.Cfg.UnitByID["militia"].TrainSeconds
 	v.TrainEventID = e.schedule(domain.EventHireFinish, v.ID, end)
 }
 
 // applyTraining переносит натренировавшихся юнитов в гарнизон.
 func (e *Engine) applyTraining(v *domain.Settlement, now int64) {
-	uc := e.Cfg.UnitByID["infantry"]
+	uc := e.Cfg.UnitByID["militia"]
 	for v.TrainQueueRemaining > 0 && now >= v.TrainNextFinishUnix {
 		v.TrainQueueRemaining--
 		v.StationedInfantry++

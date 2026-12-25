@@ -59,7 +59,7 @@ func TestSchedulerOrdersByFireTimeThenSeq(t *testing.T) {
 func TestBuildFinishesByEventNotBefore(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	if err := e.StartConstruction("p1", v.ID, "sawmill", testT0); err != nil {
+	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err != nil {
 		t.Fatalf("start construction: %v", err)
 	}
 	finish := v.BuildJob.FinishUnix
@@ -69,13 +69,13 @@ func TestBuildFinishesByEventNotBefore(t *testing.T) {
 	if fired := e.Advance(finish - 1); fired != 0 {
 		t.Fatalf("no event is due before the finish, fired %d", fired)
 	}
-	if v.BuildJob == nil || v.Buildings["sawmill"] != 0 {
+	if v.BuildJob == nil || v.Buildings["rubble_crusher"] != 0 {
 		t.Fatalf("construction finished early: %+v", v.Buildings)
 	}
 	if fired := e.Advance(finish); fired != 1 {
 		t.Fatalf("exactly the build event must fire, fired %d", fired)
 	}
-	if v.BuildJob != nil || v.Buildings["sawmill"] != 1 {
+	if v.BuildJob != nil || v.Buildings["rubble_crusher"] != 1 {
 		t.Fatalf("construction did not finish by event: %+v", v.BuildJob)
 	}
 }
@@ -179,7 +179,7 @@ func TestCancelledMarchEventIsDropped(t *testing.T) {
 func TestStaleBuildEventDoesNotFinishNextJob(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	if err := e.StartConstruction("p1", v.ID, "sawmill", testT0); err != nil {
+	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err != nil {
 		t.Fatalf("start construction: %v", err)
 	}
 	staleFinish := v.BuildJob.FinishUnix
@@ -187,7 +187,7 @@ func TestStaleBuildEventDoesNotFinishNextJob(t *testing.T) {
 		t.Fatalf("instant complete: %v", err)
 	}
 	// Вторая стройка стартует за секунду до старого дедлайна.
-	if err := e.StartConstruction("p1", v.ID, "farm", staleFinish-1); err != nil {
+	if err := e.StartConstruction("p1", v.ID, "greenhouse", staleFinish-1); err != nil {
 		t.Fatalf("start second construction: %v", err)
 	}
 	finish := v.BuildJob.FinishUnix
@@ -195,11 +195,11 @@ func TestStaleBuildEventDoesNotFinishNextJob(t *testing.T) {
 		t.Fatalf("test setup: second job must finish after the stale event (%d <= %d)", finish, staleFinish)
 	}
 	e.Advance(staleFinish)
-	if v.BuildJob == nil || v.Buildings["farm"] != 0 {
+	if v.BuildJob == nil || v.Buildings["greenhouse"] != 0 {
 		t.Fatalf("stale event finished the next job early")
 	}
 	e.Advance(finish)
-	if v.BuildJob != nil || v.Buildings["farm"] != 1 {
+	if v.BuildJob != nil || v.Buildings["greenhouse"] != 1 {
 		t.Fatalf("second job did not finish: %+v", v.BuildJob)
 	}
 }
@@ -212,7 +212,7 @@ func TestSchedulerSurvivesSnapshotRoundTrip(t *testing.T) {
 	camp := placeCamp(t, e, 6, 8, 3)
 	camp.NextAttackUnix = testT0 + 10*24*3600
 	e.armCamp(camp, testT0)
-	if err := e.StartConstruction("p1", v.ID, "sawmill", testT0); err != nil {
+	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err != nil {
 		t.Fatalf("start construction: %v", err)
 	}
 	finish := v.BuildJob.FinishUnix
@@ -230,7 +230,7 @@ func TestSchedulerSurvivesSnapshotRoundTrip(t *testing.T) {
 	}
 	lv := loaded.World.Settlements[v.ID]
 	loaded.Advance(max(finish, arrive))
-	if lv.BuildJob != nil || lv.Buildings["sawmill"] != 1 {
+	if lv.BuildJob != nil || lv.Buildings["rubble_crusher"] != 1 {
 		t.Fatalf("restored build event did not fire: %+v", lv.BuildJob)
 	}
 	if camp := loaded.World.Camps["tc-6-8"]; camp.Infantry != 0 {
@@ -244,7 +244,7 @@ func TestLegacySnapshotGetsEventsFromDeadlines(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := prepareWarSettlement(t, e, 0, 0, testT0)
 	camp := placeCamp(t, e, 6, 8, 3)
-	if err := e.StartConstruction("p1", v.ID, "sawmill", testT0); err != nil {
+	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err != nil {
 		t.Fatalf("start construction: %v", err)
 	}
 	finish := v.BuildJob.FinishUnix
@@ -276,7 +276,7 @@ func TestLegacySnapshotGetsEventsFromDeadlines(t *testing.T) {
 	}
 	lv := loaded.World.Settlements[v.ID]
 	loaded.Advance(max(finish, arrive))
-	if lv.BuildJob != nil || lv.Buildings["sawmill"] != 1 {
+	if lv.BuildJob != nil || lv.Buildings["rubble_crusher"] != 1 {
 		t.Fatalf("legacy build job did not finish: %+v", lv.BuildJob)
 	}
 	if got := loaded.World.Camps[camp.ID].StockMilli; len(got) != 0 {
@@ -287,7 +287,7 @@ func TestLegacySnapshotGetsEventsFromDeadlines(t *testing.T) {
 func TestSkipTimeShiftsScheduledEvents(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	if err := e.StartConstruction("p1", v.ID, "sawmill", testT0); err != nil {
+	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err != nil {
 		t.Fatalf("start construction: %v", err)
 	}
 	remaining := v.BuildJob.FinishUnix - testT0
@@ -298,7 +298,7 @@ func TestSkipTimeShiftsScheduledEvents(t *testing.T) {
 		t.Fatalf("build event must move to now: got %d, %v; want %d", next, ok, testT0)
 	}
 	e.Advance(testT0)
-	if v.BuildJob != nil || v.Buildings["sawmill"] != 1 {
+	if v.BuildJob != nil || v.Buildings["rubble_crusher"] != 1 {
 		t.Fatalf("skipped construction did not finish: %+v", v.BuildJob)
 	}
 }
@@ -309,7 +309,7 @@ func TestBuildStartInStateAndSkipTime(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	e.Cfg.World.DebugMode = true
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	if err := e.StartConstruction("p1", v.ID, "sawmill", testT0); err != nil {
+	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err != nil {
 		t.Fatalf("start construction: %v", err)
 	}
 	finish := v.BuildJob.FinishUnix

@@ -167,7 +167,7 @@ func (e *Engine) GetSettlementState(settlementID string, now int64) (*Settlement
 		Training: TrainingState{
 			Remaining:      v.TrainQueueRemaining,
 			NextFinishUnix: v.TrainNextFinishUnix,
-			UnitSeconds:    e.Cfg.UnitByID["infantry"].TrainSeconds,
+			UnitSeconds:    e.Cfg.UnitByID["militia"].TrainSeconds,
 		},
 	}, nil
 }

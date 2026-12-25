@@ -37,18 +37,18 @@ func newPlayerSettlement(t *testing.T, e *Engine, playerID string, x, y int, now
 func TestProductionAccruesByElapsedTime(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	if err := e.StartConstruction("p1", v.ID, "sawmill", testT0); err != nil {
+	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err != nil {
 		t.Fatalf("start construction: %v", err)
 	}
 	if err := e.InstantComplete("p1", v.ID, testT0); err != nil {
 		t.Fatalf("instant complete: %v", err)
 	}
-	woodBefore := v.ResourcesMilli["wood"]
+	concreteBefore := v.ResourcesMilli["concrete"]
 	e.settle(v, testT0+3600)
-	// Лесопилка 1 ур.: 10 дерева/час = 10000 милли-единиц за час.
-	want := woodBefore + 10_000
-	if got := v.ResourcesMilli["wood"]; got != want {
-		t.Fatalf("wood after 1h: got %d, want %d", got, want)
+	// Дробилка 1 ур.: 10 бетона/час = 10000 милли-единиц за час.
+	want := concreteBefore + 10_000
+	if got := v.ResourcesMilli["concrete"]; got != want {
+		t.Fatalf("concrete after 1h: got %d, want %d", got, want)
 	}
 	if v.LastSettledUnix != testT0+3600 {
 		t.Fatalf("lastSettledUnix: got %d", v.LastSettledUnix)
@@ -58,7 +58,7 @@ func TestProductionAccruesByElapsedTime(t *testing.T) {
 func TestProductionCappedAtStorage(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	v.Buildings = map[string]int{"main": 1, "farm": 5}
+	v.Buildings = map[string]int{"hq": 1, "greenhouse": 5}
 	// Почти полный продовольственный склад (вместимость 1000 ед.): свободно
 	// ровно 3 единицы.
 	for resID := range v.ResourcesMilli {
@@ -78,7 +78,7 @@ func TestBaseProduction(t *testing.T) {
 	e.Cfg.World.BaseProductionPerHour = 10
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
 	e.settle(v, testT0+3600)
-	for _, resID := range []string{"wood", "stone", "iron", "food"} {
+	for _, resID := range []string{"concrete", "plastic", "metal", "food"} {
 		// Старт 500 ед. + 10 ед./час = 510 ед.
 		if got := v.ResourcesMilli[resID]; got != 510_000 {
 			t.Fatalf("%s after 1h: got %d, want 510000", resID, got)
@@ -89,7 +89,7 @@ func TestBaseProduction(t *testing.T) {
 func TestSettleIdempotent(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	v.Buildings = map[string]int{"main": 1, "sawmill": 2, "farm": 1}
+	v.Buildings = map[string]int{"hq": 1, "rubble_crusher": 2, "greenhouse": 1}
 	e.settle(v, testT0+7200)
 	snapshot := make(map[string]int64, len(v.ResourcesMilli))
 	for k, val := range v.ResourcesMilli {
@@ -106,14 +106,14 @@ func TestSettleIdempotent(t *testing.T) {
 func TestSpendAtomicOnInsufficientFunds(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	v.Buildings = map[string]int{"main": 1, "barracks": 1}
-	// Ровно на одного пехотинца: 100 дерева + 50 железа.
-	v.ResourcesMilli = map[string]int64{"wood": 100_000, "stone": 0, "iron": 50_000, "food": 0}
+	v.Buildings = map[string]int{"hq": 1, "barracks": 1}
+	// Ровно на одного ополченца: 100 бетона + 50 металла.
+	v.ResourcesMilli = map[string]int64{"concrete": 100_000, "plastic": 0, "metal": 50_000, "food": 0}
 
 	if err := e.StartTraining("p1", v.ID, 1, testT0); err != nil {
 		t.Fatalf("first training must succeed: %v", err)
 	}
-	if v.ResourcesMilli["wood"] != 0 || v.ResourcesMilli["iron"] != 0 {
+	if v.ResourcesMilli["concrete"] != 0 || v.ResourcesMilli["metal"] != 0 {
 		t.Fatalf("resources after training: %v", v.ResourcesMilli)
 	}
 	before := map[string]int64{}
@@ -136,18 +136,18 @@ func TestSpendAtomicOnInsufficientFunds(t *testing.T) {
 func TestConstructionPaysOnlyOnce(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	if err := e.StartConstruction("p1", v.ID, "sawmill", testT0); err != nil {
+	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err != nil {
 		t.Fatalf("start construction: %v", err)
 	}
-	woodAfterPay := v.ResourcesMilli["wood"]
-	if err := e.StartConstruction("p1", v.ID, "sawmill", testT0); err == nil {
+	concreteAfterPay := v.ResourcesMilli["concrete"]
+	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err == nil {
 		t.Fatalf("busy queue must reject second construction")
 	}
-	if v.ResourcesMilli["wood"] != woodAfterPay {
+	if v.ResourcesMilli["concrete"] != concreteAfterPay {
 		t.Fatalf("rejected construction charged resources")
 	}
 	e.Advance(v.BuildJob.FinishUnix)
-	if v.Buildings["sawmill"] != 1 || v.BuildJob != nil {
+	if v.Buildings["rubble_crusher"] != 1 || v.BuildJob != nil {
 		t.Fatalf("construction did not finish: %+v", v.BuildJob)
 	}
 }
