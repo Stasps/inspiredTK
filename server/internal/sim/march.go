@@ -54,6 +54,12 @@ func (e *Engine) SendMarch(playerID, settlementID string, marchType domain.March
 		if cell.SettlementID == settlementID {
 			return "", errors.New("cannot march on own settlement")
 		}
+		if marchType == domain.MarchReinforce {
+			target := e.World.Settlements[cell.SettlementID]
+			if target == nil || target.PlayerID == "" {
+				return "", errors.New("cannot reinforce an NPC settlement")
+			}
+		}
 		targetSettlementID = cell.SettlementID
 	default:
 		return "", fmt.Errorf("no target at cell (%d,%d)", toX, toY)
@@ -308,6 +314,37 @@ func takeLoot(stock map[string]int64, capacityMilli int64) map[string]int64 {
 	return loot
 }
 
+// MaxBattleReportsPerPlayer - сколько последних отчётов о боях хранится у
+// каждого игрока в мире и снапшоте.
+const MaxBattleReportsPerPlayer = 50
+
+func cloneMilliMap(src map[string]int64) map[string]int64 {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]int64, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func (e *Engine) addBattleReport(playerID string, r *domain.BattleReport) {
+	if playerID == "" {
+		return
+	}
+	p := e.World.Players[playerID]
+	if p == nil {
+		return
+	}
+	r.ID = e.newID("r")
+	p.Reports = append(p.Reports, r)
+	if len(p.Reports) > MaxBattleReportsPerPlayer {
+		p.Reports = p.Reports[len(p.Reports)-MaxBattleReportsPerPlayer:]
+	}
+	e.touch(playerID)
+}
+
 // resolveCampBattle - прибытие марша игрока к лагерю мародёров. При победе
 // выжившие забирают запас лагеря в пределах грузоподъёмности и идут домой.
 func (e *Engine) resolveCampBattle(m *domain.March, now int64) {
@@ -316,8 +353,9 @@ func (e *Engine) resolveCampBattle(m *domain.March, now int64) {
 		e.sendSurvivorsHome(m, m.Infantry, nil, now)
 		return
 	}
-	out := ResolveBattle(m.Infantry, camp.Infantry, m.Type, e.battleParams())
-	e.logBattle(m, camp.ID, camp.Infantry, out, now)
+	campBefore := camp.Infantry
+	out := ResolveBattle(m.Infantry, campBefore, m.Type, e.battleParams())
+	e.logBattle(m, camp.ID, campBefore, out, now)
 	camp.Infantry -= out.DefenderLosses
 	survivors := m.Infantry - out.AttackerLosses
 	var loot map[string]int64
@@ -325,6 +363,24 @@ func (e *Engine) resolveCampBattle(m *domain.March, now int64) {
 		capacityMilli := int64(survivors) * e.Cfg.UnitByID["militia"].CarryCapacity * util.MilliPerUnit
 		loot = takeLoot(camp.StockMilli, capacityMilli)
 	}
+	e.addBattleReport(m.PlayerID, &domain.BattleReport{
+		TimeUnix:         now,
+		Role:             domain.ReportRoleAttacker,
+		MarchType:        m.Type,
+		AttackerPlayerID: m.PlayerID,
+		AttackerLabel:    m.OriginSettlementID,
+		AttackerX:        m.FromX,
+		AttackerY:        m.FromY,
+		DefenderLabel:    camp.ID,
+		DefenderX:        camp.X,
+		DefenderY:        camp.Y,
+		AttackerSent:     m.Infantry,
+		AttackerLosses:   out.AttackerLosses,
+		DefenderTotal:    campBefore,
+		DefenderLosses:   out.DefenderLosses,
+		AttackerWon:      out.AttackerWon,
+		LootMilli:        cloneMilliMap(loot),
+	})
 	e.sendSurvivorsHome(m, survivors, loot, now)
 }
 
@@ -341,25 +397,27 @@ func totalReinforcements(v *domain.Settlement) int {
 // applyDefenderLosses распределяет потери обороны между гарнизоном поселения
 // и стоящими подкреплениями детерминированно (пропорционально с floor, остаток
 // по 1 юниту: сначала хозяин, затем подкрепления по sortedKeys).
-func (e *Engine) applyDefenderLosses(v *domain.Settlement, losses, totalDef int) {
+// Возвращает потери каждого подкрепления (originSettlementID -> losses).
+func (e *Engine) applyDefenderLosses(v *domain.Settlement, losses, totalDef int) map[string]int {
 	if losses <= 0 || totalDef <= 0 {
-		return
+		return nil
 	}
 	originIDs := sortedKeys(v.Reinforcements)
+	reinfLosses := make(map[string]int, len(originIDs))
 	if losses >= totalDef {
 		v.StationedInfantry = 0
 		for _, id := range originIDs {
+			reinfLosses[id] = v.Reinforcements[id]
 			if origin := e.World.Settlements[id]; origin != nil {
 				e.touch(origin.PlayerID)
 			}
 		}
 		v.Reinforcements = nil
 		e.touch(v.PlayerID)
-		return
+		return reinfLosses
 	}
 
 	hostLoss := v.StationedInfantry * losses / totalDef
-	reinfLosses := make(map[string]int, len(originIDs))
 	sum := hostLoss
 	for _, id := range originIDs {
 		l := v.Reinforcements[id] * losses / totalDef
@@ -399,6 +457,7 @@ func (e *Engine) applyDefenderLosses(v *domain.Settlement, losses, totalDef int)
 		v.Reinforcements = nil
 	}
 	e.touch(v.PlayerID)
+	return reinfLosses
 }
 
 // resolveSettlementBattle - прибытие марша к поселению (мародёрская атака или PvP).
@@ -410,10 +469,72 @@ func (e *Engine) resolveSettlementBattle(m *domain.March, now int64) {
 		return
 	}
 	e.applyTraining(v, now)
+	reinfBefore := make(map[string]int, len(v.Reinforcements))
+	for _, originID := range sortedKeys(v.Reinforcements) {
+		if n := v.Reinforcements[originID]; n > 0 {
+			reinfBefore[originID] = n
+		}
+	}
 	totalDef := v.StationedInfantry + totalReinforcements(v)
 	out := ResolveBattle(m.Infantry, totalDef, m.Type, e.battleParams())
 	e.logBattle(m, v.ID, totalDef, out, now)
-	e.applyDefenderLosses(v, out.DefenderLosses, totalDef)
+	reinfLosses := e.applyDefenderLosses(v, out.DefenderLosses, totalDef)
+
+	attackerLabel := m.OriginSettlementID
+	if attackerLabel == "" {
+		attackerLabel = m.OriginCampID
+	}
+	makeReport := func(role domain.ReportRole, ownBefore, ownLosses int) *domain.BattleReport {
+		return &domain.BattleReport{
+			TimeUnix:         now,
+			Role:             role,
+			MarchType:        m.Type,
+			AttackerPlayerID: m.PlayerID,
+			AttackerLabel:    attackerLabel,
+			AttackerX:        m.FromX,
+			AttackerY:        m.FromY,
+			DefenderPlayerID: v.PlayerID,
+			DefenderLabel:    v.ID,
+			DefenderX:        v.X,
+			DefenderY:        v.Y,
+			AttackerSent:     m.Infantry,
+			AttackerLosses:   out.AttackerLosses,
+			DefenderTotal:    totalDef,
+			DefenderLosses:   out.DefenderLosses,
+			AttackerWon:      out.AttackerWon,
+			OwnBefore:        ownBefore,
+			OwnLosses:        ownLosses,
+		}
+	}
+	// Фиксированный порядок добавления отчётов сохраняет детерминизм id при реплее.
+	if m.PlayerID != "" {
+		e.addBattleReport(m.PlayerID, makeReport(domain.ReportRoleAttacker, 0, 0))
+	}
+	e.addBattleReport(v.PlayerID, makeReport(domain.ReportRoleDefender, 0, 0))
+
+	type ownerTotals struct {
+		before int
+		losses int
+	}
+	reinfOwners := make(map[string]*ownerTotals)
+	for _, originID := range sortedKeys(reinfBefore) {
+		origin := e.World.Settlements[originID]
+		if origin == nil || origin.PlayerID == "" || origin.PlayerID == v.PlayerID {
+			continue
+		}
+		t := reinfOwners[origin.PlayerID]
+		if t == nil {
+			t = &ownerTotals{}
+			reinfOwners[origin.PlayerID] = t
+		}
+		t.before += reinfBefore[originID]
+		t.losses += reinfLosses[originID]
+	}
+	for _, ownerID := range sortedKeys(reinfOwners) {
+		t := reinfOwners[ownerID]
+		e.addBattleReport(ownerID, makeReport(domain.ReportRoleReinforcement, t.before, t.losses))
+	}
+
 	survivors := m.Infantry - out.AttackerLosses
 	if m.OriginCampID != "" {
 		if camp := e.World.Camps[m.OriginCampID]; camp != nil {

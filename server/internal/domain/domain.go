@@ -23,10 +23,46 @@ type Cell struct {
 // Player - аккаунт игрока. Windows - часы начала боевых окон (UTC), каждое
 // окно длиной windowHours из конфига мира.
 type Player struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Windows       [2]int   `json:"windows"`
-	SettlementIDs []string `json:"settlementIds"`
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	Windows       [2]int          `json:"windows"`
+	SettlementIDs []string        `json:"settlementIds"`
+	Reports       []*BattleReport `json:"reports,omitempty"`
+}
+
+// ReportRole - роль игрока в отчёте о бое.
+type ReportRole string
+
+// Роли участников боя.
+const (
+	ReportRoleAttacker      ReportRole = "attacker"
+	ReportRoleDefender      ReportRole = "defender"
+	ReportRoleReinforcement ReportRole = "reinforcement"
+)
+
+// BattleReport - отчёт о бое, хранимый у участника (атакующего, защитника
+// или владельца союзного подкрепления).
+type BattleReport struct {
+	ID               string           `json:"id"`
+	TimeUnix         int64            `json:"timeUnix"`
+	Role             ReportRole       `json:"role"`
+	MarchType        MarchType        `json:"marchType"`
+	AttackerPlayerID string           `json:"attackerPlayerId,omitempty"`
+	AttackerLabel    string           `json:"attackerLabel"`
+	AttackerX        int              `json:"attackerX"`
+	AttackerY        int              `json:"attackerY"`
+	DefenderPlayerID string           `json:"defenderPlayerId,omitempty"`
+	DefenderLabel    string           `json:"defenderLabel"`
+	DefenderX        int              `json:"defenderX"`
+	DefenderY        int              `json:"defenderY"`
+	AttackerSent     int              `json:"attackerSent"`
+	AttackerLosses   int              `json:"attackerLosses"`
+	DefenderTotal    int              `json:"defenderTotal"`
+	DefenderLosses   int              `json:"defenderLosses"`
+	AttackerWon      bool             `json:"attackerWon"`
+	LootMilli        map[string]int64 `json:"lootMilli,omitempty"`
+	OwnBefore        int              `json:"ownBefore,omitempty"`
+	OwnLosses        int              `json:"ownLosses,omitempty"`
 }
 
 // BuildJob - активное строительство (один слот на поселение).

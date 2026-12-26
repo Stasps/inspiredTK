@@ -307,7 +307,7 @@ func TestBattleWithReinforcementsAndLossDistribution(t *testing.T) {
 		t.Fatalf("unexpected reinforcements after battle: %+v", host.Reinforcements)
 	}
 	touched := e.TakeTouched()
-	wantTouched := map[string]bool{"p1": true, "p2": true, "p4": true}
+	wantTouched := map[string]bool{"p1": true, "p2": true, "p3": true, "p4": true}
 	if len(touched) != len(wantTouched) {
 		t.Fatalf("touched mismatch: got %v, want keys %v", touched, wantTouched)
 	}
@@ -438,5 +438,192 @@ func TestApplyCommandMarches(t *testing.T) {
 	}
 	if len(v2.Reinforcements) != 0 {
 		t.Fatalf("expected all reinforcements recalled: %+v", v2.Reinforcements)
+	}
+}
+
+func TestBattleReportsCamp(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	v := prepareWarSettlement(t, e, 0, 0, testT0)
+	c := placeCamp(t, e, 3, 4, 2)
+	c.StockMilli = map[string]int64{"concrete": 150_000, "metal": 100_000}
+
+	// Победа с добычей.
+	id1, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 3, 4, 10, testT0)
+	if err != nil {
+		t.Fatalf("send win attack: %v", err)
+	}
+	arrive1 := e.World.Marches[id1].ArriveUnix
+	e.Advance(arrive1)
+
+	reps := e.World.Players["p1"].Reports
+	if len(reps) != 1 {
+		t.Fatalf("expected 1 report after win, got %d", len(reps))
+	}
+	winRep := reps[0]
+	if winRep.Role != domain.ReportRoleAttacker || !winRep.AttackerWon {
+		t.Fatalf("unexpected win report: %+v", winRep)
+	}
+	if winRep.AttackerLabel != v.ID || winRep.DefenderLabel != c.ID {
+		t.Fatalf("unexpected labels: %+v", winRep)
+	}
+	if winRep.AttackerSent != 10 || winRep.DefenderTotal != 2 || winRep.DefenderLosses != 2 {
+		t.Fatalf("unexpected counts: %+v", winRep)
+	}
+	if winRep.LootMilli["concrete"] != 150_000 || winRep.LootMilli["metal"] != 100_000 {
+		t.Fatalf("unexpected loot in win report: %+v", winRep.LootMilli)
+	}
+
+	// Поражение без добычи.
+	c.Infantry = 20
+	c.StockMilli = map[string]int64{"concrete": 200_000}
+	id2, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 3, 4, 1, arrive1+1)
+	if err != nil {
+		t.Fatalf("send lose attack: %v", err)
+	}
+	arrive2 := e.World.Marches[id2].ArriveUnix
+	e.Advance(arrive2)
+
+	st := e.PlayerState("p1", arrive2)
+	if len(st.Reports) != 2 {
+		t.Fatalf("expected 2 reports in state, got %d", len(st.Reports))
+	}
+	// Новые сверху.
+	loseRep := st.Reports[0]
+	if loseRep.AttackerWon || len(loseRep.LootMilli) != 0 {
+		t.Fatalf("expected loss report without loot, got %+v", loseRep)
+	}
+	if st.Reports[1].ID != winRep.ID {
+		t.Fatalf("expected older win report second, got %s then %s", st.Reports[0].ID, st.Reports[1].ID)
+	}
+	// Мутация LootMilli в снимке не должна менять мир.
+	st.Reports[1].LootMilli["concrete"] = 0
+	if e.World.Players["p1"].Reports[0].LootMilli["concrete"] != 150_000 {
+		t.Fatal("mutating PlayerState report loot changed world state")
+	}
+}
+
+func TestBattleReportsPvPAndReinforcements(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	host := newPlayerSettlement(t, e, "p1", 0, 0, testT0)
+	ally := newPlayerSettlement(t, e, "p2", 3, 0, testT0)
+	attacker := newPlayerSettlement(t, e, "p3", 6, 8, testT0)
+	attacker.StationedInfantry = 10
+	attacker.ResourcesMilli["food"] = 1_000_000
+	host.StationedInfantry = 6
+	host.Reinforcements = map[string]int{ally.ID: 6}
+
+	id, err := e.SendMarch("p3", attacker.ID, domain.MarchAttack, 0, 0, 6, testT0)
+	if err != nil {
+		t.Fatalf("send pvp attack: %v", err)
+	}
+	arrive := e.World.Marches[id].ArriveUnix
+	e.Advance(arrive)
+
+	atkRep := e.PlayerState("p3", arrive).Reports
+	defRep := e.PlayerState("p1", arrive).Reports
+	reinfRep := e.PlayerState("p2", arrive).Reports
+	if len(atkRep) != 1 || atkRep[0].Role != domain.ReportRoleAttacker {
+		t.Fatalf("attacker report mismatch: %+v", atkRep)
+	}
+	if len(defRep) != 1 || defRep[0].Role != domain.ReportRoleDefender {
+		t.Fatalf("defender report mismatch: %+v", defRep)
+	}
+	if len(reinfRep) != 1 || reinfRep[0].Role != domain.ReportRoleReinforcement {
+		t.Fatalf("reinforcement report mismatch: %+v", reinfRep)
+	}
+	// atk=60, def=12*10*1.5=180 -> totalDefLoss=4, host=2, ally=2.
+	if reinfRep[0].OwnBefore != 6 || reinfRep[0].OwnLosses != 2 {
+		t.Fatalf("unexpected reinforcement own stats: %+v", reinfRep[0])
+	}
+	if reinfRep[0].DefenderTotal != 12 || reinfRep[0].DefenderLosses != 4 {
+		t.Fatalf("unexpected total defender stats: %+v", reinfRep[0])
+	}
+	if reinfRep[0].AttackerPlayerID != "p3" || reinfRep[0].DefenderPlayerID != "p1" {
+		t.Fatalf("unexpected participant ids: %+v", reinfRep[0])
+	}
+}
+
+func TestBattleReportsMarauderAttack(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	host := newPlayerSettlement(t, e, "p1", 0, 0, testT0)
+	ally := newPlayerSettlement(t, e, "p2", 3, 0, testT0)
+	c := placeCamp(t, e, 5, 5, 8)
+	host.StationedInfantry = 10
+	host.Reinforcements = map[string]int{ally.ID: 5}
+
+	m := &domain.March{
+		ID:                 e.newID("m"),
+		Type:               domain.MarchAttack,
+		Infantry:           8,
+		FromX:              c.X,
+		FromY:              c.Y,
+		ToX:                host.X,
+		ToY:                host.Y,
+		OriginCampID:       c.ID,
+		TargetSettlementID: host.ID,
+		DepartUnix:         testT0,
+		ArriveUnix:         testT0 + 60,
+	}
+	e.addMarch(m)
+	e.Advance(testT0 + 60)
+
+	defReps := e.World.Players["p1"].Reports
+	reinfReps := e.World.Players["p2"].Reports
+	if len(defReps) != 1 || defReps[0].AttackerPlayerID != "" || defReps[0].AttackerLabel != c.ID {
+		t.Fatalf("unexpected marauder defender report: %+v", defReps)
+	}
+	if len(reinfReps) != 1 || reinfReps[0].Role != domain.ReportRoleReinforcement || reinfReps[0].OwnBefore != 5 {
+		t.Fatalf("unexpected marauder reinforcement report: %+v", reinfReps)
+	}
+}
+
+func TestBattleReportsLimit(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	newPlayerSettlement(t, e, "p1", 0, 0, testT0)
+	total := MaxBattleReportsPerPlayer + 5
+	for i := 0; i < total; i++ {
+		e.addBattleReport("p1", &domain.BattleReport{
+			TimeUnix:  testT0 + int64(i),
+			Role:      domain.ReportRoleAttacker,
+			MarchType: domain.MarchAttack,
+		})
+	}
+	reps := e.World.Players["p1"].Reports
+	if len(reps) != MaxBattleReportsPerPlayer {
+		t.Fatalf("expected %d reports, got %d", MaxBattleReportsPerPlayer, len(reps))
+	}
+	wantOldest := testT0 + 5
+	if reps[0].TimeUnix != wantOldest {
+		t.Fatalf("oldest kept report time: got %d, want %d", reps[0].TimeUnix, wantOldest)
+	}
+	if reps[len(reps)-1].TimeUnix != testT0+int64(total-1) {
+		t.Fatalf("newest kept report time: got %d, want %d", reps[len(reps)-1].TimeUnix, testT0+int64(total-1))
+	}
+}
+
+func TestSendMarchForbidsNPCReinforce(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	v := prepareWarSettlement(t, e, 0, 0, testT0)
+	placeCamp(t, e, 3, 4, 2)
+
+	// Подкрепление в лагерь мародёров запрещено.
+	if _, err := e.SendMarch("p1", v.ID, domain.MarchReinforce, 3, 4, 1, testT0); err == nil {
+		t.Fatal("reinforcing a marauder camp must fail")
+	}
+
+	// Подкрепление в NPC-поселение (без владельца-игрока) запрещено.
+	npc := &domain.Settlement{
+		ID:              "npc1",
+		PlayerID:        "",
+		X:               5,
+		Y:               0,
+		Buildings:       map[string]int{"hq": 1},
+		ResourcesMilli:  map[string]int64{},
+		LastSettledUnix: testT0,
+	}
+	e.World.Settlements[npc.ID] = npc
+	e.World.CellAt(5, 0).SettlementID = npc.ID
+	if _, err := e.SendMarch("p1", v.ID, domain.MarchReinforce, 5, 0, 1, testT0); err == nil {
+		t.Fatal("reinforcing an NPC settlement must fail")
 	}
 }

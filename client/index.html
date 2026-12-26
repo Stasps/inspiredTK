@@ -79,10 +79,13 @@
             font-family: 'Segoe UI', monospace;
             background: var(--bg-primary);
             color: var(--text-primary);
-            padding: 0;
+            padding: 0 0 180px 0;
             max-width: 1200px;
             margin: 0 auto;
             transition: background var(--transition), color var(--transition);
+        }
+        body.log-collapsed {
+            padding-bottom: 56px;
         }
 
         .header {
@@ -139,41 +142,143 @@
         .header button:hover { background: var(--accent); color: #000; }
 
         .content {
-            padding: 20px;
+            padding: 8px 20px 20px 20px;
         }
 
-        .main-layout {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) 360px;
-            gap: 15px;
-            align-items: start;
+        .bottom-log {
+            position: fixed;
+            bottom: 0;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 100%;
+            max-width: 1200px;
+            background: var(--bg-panel);
+            border: 1px solid var(--border);
+            border-bottom: none;
+            border-radius: 8px 8px 0 0;
+            padding: 8px 15px 10px 15px;
+            z-index: 200;
+            box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.35);
         }
-        .main-sidebar {
-            position: sticky;
-            top: 75px;
+        .bottom-log-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 6px;
         }
-        .main-sidebar .log {
-            height: calc(100vh - 170px);
-            min-height: 240px;
+        .bottom-log-header h2 {
+            color: var(--text-secondary);
+            margin: 0;
+            font-size: 14px;
         }
-        @media (max-width: 900px) {
-            .main-layout { grid-template-columns: 1fr; }
-            .main-sidebar { position: static; }
-            .main-sidebar .log { height: 220px; }
+        .bottom-log-header button {
+            padding: 2px 10px;
+            font-size: 12px;
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            color: var(--text-primary);
+            cursor: pointer;
         }
+        .bottom-log-header button:hover {
+            border-color: var(--accent);
+        }
+        .bottom-log .log {
+            height: 120px;
+        }
+        .bottom-log.collapsed .bottom-log-header {
+            margin-bottom: 0;
+        }
+        .bottom-log.collapsed .log {
+            display: none;
+        }
+
+        .toast-container {
+            position: fixed;
+            top: 70px;
+            right: 20px;
+            z-index: 300;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            max-width: 380px;
+            pointer-events: none;
+        }
+        .toast {
+            pointer-events: auto;
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            background: var(--bg-panel);
+            color: var(--text-primary);
+            border: 1px solid var(--error);
+            border-left: 4px solid var(--error);
+            border-radius: 6px;
+            padding: 10px 12px;
+            font-size: 13px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+        }
+        .toast-text {
+            flex: 1;
+            word-break: break-word;
+        }
+        .toast-close {
+            background: none;
+            border: none;
+            color: var(--text-secondary);
+            font-size: 16px;
+            line-height: 1;
+            cursor: pointer;
+            padding: 0 2px;
+        }
+        .toast-close:hover {
+            color: var(--text-primary);
+        }
+
+        .report-item {
+            background: var(--bg-secondary);
+            border-left: 4px solid var(--border);
+            border-radius: 4px;
+            padding: 8px 10px;
+            margin: 6px 0;
+            font-size: 13px;
+            line-height: 1.4;
+        }
+        .report-item.win { border-left-color: var(--success); }
+        .report-item.loss { border-left-color: var(--error); }
+        .report-head {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+            align-items: center;
+            margin-bottom: 2px;
+        }
+        .report-outcome.win { color: var(--success); font-weight: bold; }
+        .report-outcome.loss { color: var(--error); font-weight: bold; }
+        .report-meta { color: var(--text-secondary); font-size: 12px; }
 
         .panel {
             background: var(--bg-panel);
             border-radius: 8px;
-            padding: 15px;
-            margin-bottom: 15px;
+            padding: 12px 15px;
+            margin-bottom: 12px;
             border: 1px solid var(--border);
             transition: background var(--transition);
         }
         .panel h2 {
             color: var(--text-secondary);
-            margin: 0 0 10px 0;
+            margin: 0 0 8px 0;
             font-size: 18px;
+        }
+        .panel-header-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 8px;
+        }
+        .panel-header-row h2 {
+            margin: 0;
         }
 
         .buildings { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
@@ -362,11 +467,70 @@
         .theme-sand { background: linear-gradient(135deg, #f5f5dc 50%, #d84315 50%); }
 
         /* ===== MAP PAGE ===== */
-        .map-legend {
-            margin-bottom: 15px;
+        .map-body {
             display: flex;
-            gap: 20px;
+            align-items: flex-start;
+            justify-content: center;
+            gap: 16px;
             flex-wrap: wrap;
+        }
+        .map-viewport {
+            width: 524px;
+            height: 524px;
+            box-sizing: content-box;
+            overflow: hidden;
+            background: var(--bg-primary);
+            padding: 0;
+            border: 4px solid var(--bg-primary);
+            outline: 1px solid var(--border);
+            border-radius: 4px;
+            cursor: grab;
+            user-select: none;
+            max-width: 100%;
+        }
+        .map-viewport.dragging {
+            cursor: grabbing;
+        }
+        .map-sidebar {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            min-width: 190px;
+        }
+        .map-compass {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 4px;
+        }
+        .map-compass button,
+        .map-refresh-btn {
+            padding: 8px 6px;
+            background: var(--bg-secondary);
+            border: 1px solid var(--accent);
+            border-radius: 4px;
+            color: var(--text-primary);
+            cursor: pointer;
+            font-size: 13px;
+            white-space: nowrap;
+        }
+        .map-compass button:hover,
+        .map-refresh-btn:hover {
+            background: var(--accent);
+            color: #000;
+        }
+        .map-range {
+            font-size: 13px;
+            color: var(--text-secondary);
+            text-align: center;
+        }
+        .map-legend {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin-bottom: 0;
+            padding: 8px 12px;
+            background: var(--bg-secondary);
+            border-radius: 4px;
         }
         .map-legend span {
             font-size: 14px;
@@ -385,16 +549,12 @@
             display: grid;
             gap: 1px;
             background: var(--bg-primary);
-            padding: 5px;
-            border-radius: 4px;
-            overflow: auto;
-            max-height: 70vh;
             width: fit-content;
-            margin: 0 auto;
+            will-change: transform;
         }
         .map-cell {
-            width: 12px;
-            height: 12px;
+            width: 24px;
+            height: 24px;
             cursor: pointer;
         }
         .map-cell:hover {
@@ -402,6 +562,11 @@
             z-index: 10;
         }
         .map-cell.empty { background: var(--cell-empty); }
+        .map-cell.out-of-bounds {
+            background: var(--bg-primary);
+            cursor: default;
+            pointer-events: none;
+        }
         .map-cell.settlement { background: var(--cell-settlement); }
         .map-cell.camp { background: var(--cell-camp); }
         /* Своё поселение - клетка поселения с рамкой цвета текста. */
@@ -437,11 +602,6 @@
             font-size: 13px;
         }
         #cell-selected button:hover { background: var(--accent-hover); }
-
-        #map-log {
-            margin-top: 15px;
-            height: 100px;
-        }
     </style>
 </head>
 <body data-theme="nature">
@@ -486,6 +646,7 @@
 
         <a href="#main" class="nav-link" data-page="main">🏠 Поселение</a>
         <a href="#map" class="nav-link" data-page="map">🗺️ Карта</a>
+        <a href="#reports" class="nav-link" data-page="reports">📜 Отчёты</a>
 
         <div class="theme-selector">
             <div class="theme-btn theme-nature active" onclick="setTheme('nature')" title="Природа"></div>
@@ -496,79 +657,76 @@
 
     <!-- ===== MAIN PAGE ===== -->
     <div class="content" id="page-main">
-        <div class="main-layout">
-            <div class="main-column">
-                <div class="panel">
-                    <h2>Здания</h2>
-                    <div class="buildings" id="buildings"></div>
-                    <div id="build-progress" class="progress-container hidden">
-                        <div>🔨 Строительство: <span id="build-name"></span> → <span id="build-level"></span> ур.</div>
-                        <div class="progress-bar">
-                            <div id="build-bar" class="progress-fill" style="width: 0%"></div>
-                        </div>
-                        <div class="progress-text">Готово <span id="build-remaining"></span></div>
-                    </div>
+        <div class="panel">
+            <h2>Здания</h2>
+            <div class="buildings" id="buildings"></div>
+            <div id="build-progress" class="progress-container hidden">
+                <div>🔨 Строительство: <span id="build-name"></span> → <span id="build-level"></span> ур.</div>
+                <div class="progress-bar">
+                    <div id="build-bar" class="progress-fill" style="width: 0%"></div>
                 </div>
-
-                <div class="panel">
-                    <h2>Армия</h2>
-                    <div id="army">Ополченцев: <span id="unit-militia">0</span></div>
-                    <div id="train-progress" class="progress-container hidden">
-                        <div>⚔️ Тренировка: <span id="train-count"></span> юнитов в очереди</div>
-                        <div class="progress-bar">
-                            <div id="train-bar" class="progress-fill" style="width: 0%"></div>
-                        </div>
-                        <div class="progress-text">Следующий <span id="train-remaining"></span></div>
-                    </div>
-                    <div class="actions" style="margin-top: 10px;">
-                        <button onclick="trainUnit('militia', 1)">+1 Ополченец</button>
-                        <button onclick="trainUnit('militia', 10)">+10 Ополченцев</button>
-                    </div>
-                </div>
-
-                <div class="panel">
-                    <h2>Марши</h2>
-                    <form class="march-form" id="march-form" onsubmit="event.preventDefault(); sendMarchForm();">
-                        <label>X <input type="number" id="march-x" value="0" required></label>
-                        <label>Y <input type="number" id="march-y" value="0" required></label>
-                        <label>Юнит
-                            <select id="march-unit">
-                                <option value="militia">Ополченец</option>
-                            </select>
-                        </label>
-                        <label>Кол-во <input type="number" id="march-count" min="1" value="1" required></label>
-                        <label>Тип
-                            <select id="march-type">
-                                <option value="attack">Нападение</option>
-                                <option value="raid">Набег</option>
-                                <option value="reinforce">Подкрепление</option>
-                            </select>
-                        </label>
-                        <button type="submit">Отправить</button>
-                    </form>
-                    <div id="marches">Нет маршей</div>
-                    <div class="reinforcements-section">
-                        <h3>Подкрепления</h3>
-                        <div id="reinforcements">Нет подкреплений</div>
-                    </div>
-                </div>
-
-                <div class="panel debug-panel" id="debug-panel">
-                    <h2>🔧 Отладка</h2>
-                    <div class="actions">
-                        <button onclick="sendCommand('finish_now', {})">⏩ Завершить немедленно</button>
-                        <button onclick="addResourcesDebug()">💰 Добавить ресурсы</button>
-                        <button onclick="sendCommand('skip_time', {seconds: 60})">⏪ +1 минута</button>
-                        <button onclick="sendCommand('skip_time', {seconds: 3600})">⏪ +1 час</button>
-                    </div>
-                </div>
+                <div class="progress-text">Готово <span id="build-remaining"></span></div>
             </div>
+        </div>
 
-            <div class="main-sidebar">
-                <div class="panel">
-                    <h2>Лог</h2>
-                    <div class="log" id="log"></div>
+        <div class="panel">
+            <h2>Армия</h2>
+            <div id="army">Ополченцев: <span id="unit-militia">0</span></div>
+            <div id="train-progress" class="progress-container hidden">
+                <div>⚔️ Тренировка: <span id="train-count"></span> в очереди</div>
+                <div class="progress-bar">
+                    <div id="train-bar" class="progress-fill" style="width: 0%"></div>
                 </div>
+                <div class="progress-text">Следующий <span id="train-remaining"></span></div>
+            </div>
+            <div class="actions" style="margin-top: 10px;">
+                <button onclick="trainUnit('militia', 1)">+1 Ополченец</button>
+                <button onclick="trainUnit('militia', 10)">+10 Ополченцев</button>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>Марши</h2>
+            <form class="march-form" id="march-form" onsubmit="event.preventDefault(); sendMarchForm();">
+                <label>X <input type="number" id="march-x" value="0" required></label>
+                <label>Y <input type="number" id="march-y" value="0" required></label>
+                <label>Юнит
+                    <select id="march-unit">
+                        <option value="militia">Ополченец</option>
+                    </select>
+                </label>
+                <label>Кол-во <input type="number" id="march-count" min="1" value="1" required></label>
+                <label>Тип
+                    <select id="march-type">
+                        <option value="attack">Нападение</option>
+                        <option value="raid">Набег</option>
+                        <option value="reinforce">Подкрепление</option>
+                    </select>
+                </label>
+                <button type="submit">Отправить</button>
+            </form>
+            <div id="marches">Нет маршей</div>
+            <div class="reinforcements-section">
+                <h3>Подкрепления</h3>
+                <div id="reinforcements">Нет подкреплений</div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="panel-header-row">
+                <h2>Последние отчёты о боях</h2>
+                <a href="#reports" class="nav-link" style="padding:4px 10px;font-size:12px;margin:0;">Все отчёты</a>
+            </div>
+            <div id="battle-reports">Нет отчётов</div>
+        </div>
+
+        <div class="panel debug-panel" id="debug-panel">
+            <h2>🔧 Отладка</h2>
+            <div class="actions">
+                <button onclick="sendCommand('finish_now', {})">⏩ Завершить немедленно</button>
+                <button onclick="addResourcesDebug()">💰 Добавить ресурсы</button>
+                <button onclick="sendCommand('skip_time', {seconds: 60})">⏪ +1 минута</button>
+                <button onclick="sendCommand('skip_time', {seconds: 3600})">⏪ +1 час</button>
             </div>
         </div>
     </div>
@@ -577,32 +735,56 @@
     <div class="content hidden" id="page-map">
         <div class="panel">
             <h2>🗺️ Карта мира</h2>
-            <div class="actions" style="margin-bottom: 15px;">
-                <button onclick="moveMap(-1, 0)">← Запад</button>
-                <button onclick="moveMap(1, 0)">Восток →</button>
-                <button onclick="moveMap(0, -1)">↑ Вверх</button>
-                <button onclick="moveMap(0, 1)">↓ Вниз</button>
-                <button onclick="showHome()">🏠 К поселению</button>
-                <button onclick="loadMap()">Обновить</button>
-                <span id="map-range"></span>
+            <div class="map-body">
+                <div class="map-viewport" id="map-viewport">
+                    <div class="map-grid" id="map-grid"></div>
+                </div>
+                <div class="map-sidebar">
+                    <div class="map-compass">
+                        <span></span>
+                        <button onclick="moveMap(0, -1)" title="Север">↑ Север</button>
+                        <span></span>
+                        <button onclick="moveMap(-1, 0)" title="Запад">← Запад</button>
+                        <button onclick="showHome()" title="К поселению">🏠</button>
+                        <button onclick="moveMap(1, 0)" title="Восток">Восток →</button>
+                        <span></span>
+                        <button onclick="moveMap(0, 1)" title="Юг">↓ Юг</button>
+                        <span></span>
+                    </div>
+                    <button class="map-refresh-btn" onclick="refreshMap()">Обновить</button>
+                    <div id="map-range" class="map-range"></div>
+                    <div class="map-legend">
+                        <span><span class="swatch own" style="background:var(--cell-settlement)"></span>Моё поселение</span>
+                        <span><span class="swatch" style="background:var(--cell-settlement)"></span>Поселение</span>
+                        <span><span class="swatch" style="background:var(--cell-camp)"></span>Лагерь</span>
+                        <span><span class="swatch" style="background:var(--cell-empty)"></span>Пусто</span>
+                    </div>
+                </div>
             </div>
-
-            <div class="map-legend">
-                <span><span class="swatch own" style="background:var(--cell-settlement)"></span>Моё поселение</span>
-                <span><span class="swatch" style="background:var(--cell-settlement)"></span>Поселение</span>
-                <span><span class="swatch" style="background:var(--cell-camp)"></span>Лагерь</span>
-                <span><span class="swatch" style="background:var(--cell-empty)"></span>Пусто</span>
-            </div>
-
-            <div class="map-grid" id="map-grid"></div>
 
             <div class="cell-info" id="cell-info">
                 <div id="cell-hover">Наведите курсор на клетку для информации</div>
                 <div id="cell-selected" class="hidden"></div>
             </div>
-
-            <div class="log" id="map-log"></div>
         </div>
+    </div>
+
+    <!-- ===== REPORTS PAGE ===== -->
+    <div class="content hidden" id="page-reports">
+        <div class="panel">
+            <h2>📜 Отчёты о боях</h2>
+            <div id="battle-reports-full">Нет отчётов</div>
+        </div>
+    </div>
+
+    <div class="toast-container" id="toast-container"></div>
+
+    <div class="bottom-log" id="bottom-log">
+        <div class="bottom-log-header">
+            <h2>Лог</h2>
+            <button id="log-toggle-btn" onclick="toggleLog()">Свернуть</button>
+        </div>
+        <div class="log" id="log"></div>
     </div>
 
     <script>
@@ -619,43 +801,53 @@
 
         // ===== Page routing =====
         let currentPage = 'main';
-        // Клиент видит не всю карту, а квадратное окно вокруг mapCenter.
-        let mapData = null;
+        // Локальный кэш чанков карты 31x31: "cx,cy" -> { x1, y1, x2, y2, cells: Map, loadedAt }.
+        const mapChunks = new Map();
+        const mapChunksInFlight = new Set();
+        const mapChunkByCmdId = new Map(); // cmd_id -> "cx,cy"
         let mapCenter = null; // центр окна {x, y}; null - своё поселение
         // Сторона окна карты в клетках (нечётная, чтобы был центр). Сервер не
         // отдаёт за один запрос область больше 31x31 (MaxMapAreaSide в
-        // server/internal/sim/commands.go), чтобы клиент не запрашивал всю
-        // карту разом: уменьшать можно, увеличивать - только вместе с сервером.
-        const MAP_SIDE = 31;
+        // server/internal/sim/commands.go), поэтому клиент кэширует карту
+        // чанками 31x31.
+        const MAP_SIDE = 21;
+        // Размер одной клетки на карте в пикселях.
+        const MAP_CELL_PX = 24;
+        // Запасные клетки за краем окна для плавного сдвига при перетаскивании.
+        const MAP_BUFFER = 1;
+        const MAP_CELL_STEP = MAP_CELL_PX + 1;
+        const MAP_CHUNK_SIZE = 31;
+        const MAP_CHUNK_TTL_MS = 60000;
         // На сколько клеток сдвигается окно одним нажатием стрелки.
         const MAP_STEP = 5;
-        // Полуразмер всей карты: координаты идут от -MAP_HALF до MAP_HALF.
-        // Нужен, чтобы окно не выезжало за край. Копия размера мира из конфига
-        // сервера (server/configs/world.json): менять вместе.
-        const MAP_HALF = 50;
+        // Полуразмер всей карты: координаты идут от -mapHalf до mapHalf.
+        // Обновляется из поля mapHalf в ответе сервера get_map.
+        let mapHalf = 50;
 
         function getPageFromHash() {
             const hash = location.hash.replace('#', '');
-            return hash === 'map' ? 'map' : 'main';
+            if (hash === 'map' || hash === 'reports') return hash;
+            return 'main';
         }
 
         function showPage(page) {
             currentPage = page;
             document.getElementById('page-main').classList.toggle('hidden', page !== 'main');
             document.getElementById('page-map').classList.toggle('hidden', page !== 'map');
-            document.querySelectorAll('.nav-link').forEach(link => {
+            document.getElementById('page-reports').classList.toggle('hidden', page !== 'reports');
+            document.querySelectorAll('.nav-link[data-page]').forEach(link => {
                 link.classList.toggle('active', link.dataset.page === page);
             });
-            document.title = page === 'map'
-                ? 'Inspired Kingdoms - Карта'
-                : 'Inspired Kingdoms - Поселение';
-            // WebSocket не останавливаем: страница карты просто скрывается.
+            const titles = {
+                main: 'Inspired Kingdoms - Поселение',
+                map: 'Inspired Kingdoms - Карта',
+                reports: 'Inspired Kingdoms - Отчёты'
+            };
+            document.title = titles[page] || titles.main;
+            // WebSocket не останавливаем: скрытые страницы просто прячутся.
             if (page === 'map') {
-                if (mapData) {
-                    renderMap(mapData);
-                } else {
-                    loadMap();
-                }
+                renderMapFromCache();
+                ensureVisibleChunks(false);
             }
         }
 
@@ -674,6 +866,7 @@
         // только при изменении, всё идущее со временем клиент досчитывает сам.
         let settlement = null;
         let marches = [];
+        let reports = [];
         let stateServerUnix = 0;
         let stateReceivedAt = 0;
         // false, пока после разрыва не пришло новое состояние: тогда таймеры
@@ -802,6 +995,8 @@
                     ws = null;
                     connected = false;
                     stateFresh = false;
+                    mapChunksInFlight.clear();
+                    mapChunkByCmdId.clear();
                     log('Соединение закрыто', 'error');
                     if (manualDisconnect) {
                         updateConnectionUI('disconnected');
@@ -836,6 +1031,8 @@
             ws = null;
             connected = false;
             stateFresh = false;
+            mapChunksInFlight.clear();
+            mapChunkByCmdId.clear();
             updateConnectionUI('disconnected');
             if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
                 socket.close();
@@ -845,6 +1042,11 @@
         function handleMessage(msg) {
             if (msg.cmd_id) {
                 pendingCommands.delete(msg.cmd_id);
+                const chunkKey = mapChunkByCmdId.get(msg.cmd_id);
+                if (chunkKey) {
+                    mapChunkByCmdId.delete(msg.cmd_id);
+                    mapChunksInFlight.delete(chunkKey);
+                }
             }
             if (msg.type === 'hello') {
                 reconnectAttempt = 0;
@@ -854,18 +1056,23 @@
                 const where = mySettlements.map(v => `${v.id} (${v.x}, ${v.y})`).join(', ') || 'нет';
                 log(`Игрок ${msg.data.playerId}, поселения: ${where}`, 'success');
                 const resentGetMap = resendPendingCommands();
-                if (currentPage === 'map' && !resentGetMap) loadMap();
+                if (currentPage === 'map') {
+                    renderMapFromCache();
+                    if (!resentGetMap) ensureVisibleChunks(false);
+                }
             } else if (msg.type === 'state') {
                 updateState(msg.data);
             } else if (msg.type === 'map') {
-                mapData = msg.data;
+                storeMapChunk(msg.data);
                 if (currentPage === 'map') {
-                    renderMap(mapData);
+                    renderMapFromCache();
                 }
             } else if (msg.type === 'error') {
                 const err = msg.data ? (msg.data.error || msg.data) : null;
                 const code = msg.data && msg.data.code ? `[${msg.data.code}] ` : '';
-                log('Ошибка: ' + code + (err || 'Unknown error'), 'error');
+                const text = 'Ошибка: ' + code + (err || 'Unknown error');
+                log(text, 'error');
+                showErrorToast(text);
             }
             // ack (успешная команда) в лог не пишется.
         }
@@ -880,13 +1087,13 @@
 
         function sendCommand(cmd, data) {
             if (!connected || !ws) {
-                log('Не подключено к серверу', 'error');
+                logError('Не подключено к серверу');
                 return;
             }
 
             if (SETTLEMENT_COMMANDS.has(cmd)) {
                 if (!currentSettlementId) {
-                    log('Нет своего поселения', 'error');
+                    logError('Нет своего поселения');
                     return;
                 }
                 data = { ...data, settlementId: currentSettlementId };
@@ -903,20 +1110,23 @@
             pruneExpiredPending(now);
             pendingCommands.set(msg.cmd_id, { msg, sentAt: now });
             ws.send(JSON.stringify(msg));
+            return msg.cmd_id;
         }
 
         // ===== Main page: settlement state =====
         // Сервер присылает только состояние этого игрока и целиком:
-        // {serverTimeUnix, settlements: [...], marches: [...]}.
+        // {serverTimeUnix, settlements: [...], marches: [...], reports: [...]}.
         function updateState(state) {
             stateServerUnix = state.serverTimeUnix;
             stateReceivedAt = performance.now();
             stateFresh = true;
             marches = state.marches || [];
+            reports = state.reports || [];
             settlement = (state.settlements || []).find(x => x.id === currentSettlementId) || null;
 
             buildMarchList();
             buildReinforcementList();
+            buildReportList();
             if (settlement) {
                 for (const id of ['concrete', 'plastic', 'metal', 'food']) {
                     const r = settlement.resources[id] || { ratePerHour: 0 };
@@ -1055,11 +1265,11 @@
             const count = parseInt(document.getElementById('march-count').value, 10);
             const type = document.getElementById('march-type').value;
             if (Number.isNaN(toX) || Number.isNaN(toY)) {
-                log('Укажите корректные координаты цели', 'error');
+                logError('Укажите корректные координаты цели');
                 return;
             }
             if (Number.isNaN(count) || count <= 0) {
-                log('Количество юнитов должно быть больше 0', 'error');
+                logError('Количество юнитов должно быть больше 0');
                 return;
             }
             sendCommand('send_march', { toX, toY, unit, count, type });
@@ -1112,6 +1322,73 @@
             }
         }
 
+        const REPORT_ROLE_NAMES = {
+            attacker: 'Атака',
+            defender: 'Оборона',
+            reinforcement: 'Подкрепление'
+        };
+        const RESOURCE_ORDER = ['concrete', 'plastic', 'metal', 'food'];
+
+        function buildReportList() {
+            const mini = document.getElementById('battle-reports');
+            const full = document.getElementById('battle-reports-full');
+            if (mini) renderReportsInto(mini, reports.slice(0, 3));
+            if (full) renderReportsInto(full, reports);
+        }
+
+        function renderReportsInto(container, list) {
+            container.innerHTML = '';
+            if (list.length === 0) {
+                container.textContent = 'Нет отчётов';
+                return;
+            }
+            for (const r of list) {
+                const playerWon = r.role === 'attacker' ? r.attackerWon : !r.attackerWon;
+                const div = document.createElement('div');
+                div.className = 'report-item ' + (playerWon ? 'win' : 'loss');
+
+                const head = document.createElement('div');
+                head.className = 'report-head';
+                const outcome = document.createElement('span');
+                outcome.className = 'report-outcome ' + (playerWon ? 'win' : 'loss');
+                outcome.textContent = playerWon ? 'Победа' : 'Поражение';
+                const title = document.createElement('span');
+                const roleName = REPORT_ROLE_NAMES[r.role] || r.role;
+                const kindName = MARCH_NAMES[r.marchType] || r.marchType;
+                title.textContent = `${roleName} (${kindName}): ${r.attackerLabel} (${r.attackerX}, ${r.attackerY}) → ${r.defenderLabel} (${r.defenderX}, ${r.defenderY})`;
+                const time = document.createElement('span');
+                time.className = 'report-meta';
+                time.textContent = formatTime(r.timeUnix);
+                head.appendChild(outcome);
+                head.appendChild(title);
+                head.appendChild(time);
+                div.appendChild(head);
+
+                const details = document.createElement('div');
+                details.className = 'report-meta';
+                const parts = [
+                    `потери атакующего: ${r.attackerLosses}/${r.attackerSent}`,
+                    `потери обороны: ${r.defenderLosses}/${r.defenderTotal}`
+                ];
+                if (r.role === 'reinforcement') {
+                    parts.push(`ваши потери: ${r.ownLosses || 0}/${r.ownBefore || 0}`);
+                }
+                if (r.lootMilli) {
+                    const lootParts = [];
+                    for (const id of RESOURCE_ORDER) {
+                        const units = Math.floor((r.lootMilli[id] || 0) / 1000);
+                        if (units > 0) lootParts.push(`${units} ${RESOURCE_NAMES[id] || id}`);
+                    }
+                    if (lootParts.length > 0) {
+                        parts.push(`добыча: ${lootParts.join(', ')}`);
+                    }
+                }
+                details.textContent = parts.join(' | ');
+                div.appendChild(details);
+                container.appendChild(div);
+            }
+        }
+
         function updateBuildProgress(buildJob, serverNow, exactNow) {
             const el = document.getElementById('build-progress');
             if (!buildJob) {
@@ -1130,7 +1407,7 @@
                 ? percent(exactNow - buildJob.startUnix, buildJob.finishUnix - buildJob.startUnix)
                 : 0;
 
-            setText('build-name', buildJob.buildingKey);
+            setText('build-name', BUILDING_NAMES[buildJob.buildingKey] || buildJob.buildingKey);
             setText('build-level', buildJob.targetLevel);
             document.getElementById('build-bar').style.width = progress + '%';
             setText('build-remaining', timeLeft(buildJob.finishUnix, serverNow));
@@ -1158,6 +1435,15 @@
             };
         }
 
+        function pluralRu(n, one, few, many) {
+            const abs = Math.abs(n) % 100;
+            const last = abs % 10;
+            if (abs > 10 && abs < 20) return many;
+            if (last > 1 && last < 5) return few;
+            if (last === 1) return one;
+            return many;
+        }
+
         // Полоса показывает текущего юнита, а не всю очередь.
         function updateTrainProgress(training, exactNow) {
             const el = document.getElementById('train-progress');
@@ -1168,33 +1454,33 @@
 
             const start = training.nextFinishUnix - training.unitSeconds;
 
-            setText('train-count', training.remaining);
+            setText('train-count', `${training.remaining} ${pluralRu(training.remaining, 'юнит', 'юнита', 'юнитов')}`);
             document.getElementById('train-bar').style.width = percent(exactNow - start, training.unitSeconds) + '%';
             setText('train-remaining', timeLeft(training.nextFinishUnix, Math.floor(exactNow)));
             el.classList.remove('hidden');
         }
 
         const RESOURCE_NAMES = { concrete: 'бетон', plastic: 'пластик', metal: 'металл', food: 'еда' };
+        const BUILDING_NAMES = {
+            'hq': 'Штаб',
+            'rubble_crusher': 'Дробилка',
+            'greenhouse': 'Теплица',
+            'barracks': 'Казарма',
+            'food_store': 'Продсклад',
+            'warehouse': 'Склад'
+        };
 
         function updateBuildings(buildings) {
             const container = document.getElementById('buildings');
             container.innerHTML = '';
 
-            const buildingNames = {
-                'hq': 'Штаб',
-                'rubble_crusher': 'Дробилка',
-                'greenhouse': 'Теплица',
-                'barracks': 'Казарма',
-                'food_store': 'Продсклад',
-                'warehouse': 'Склад'
-            };
             const resourceNames = RESOURCE_NAMES;
 
             for (const b of buildings) {
                 const div = document.createElement('div');
                 div.className = 'building';
 
-                const name = buildingNames[b.id] || b.id;
+                const name = BUILDING_NAMES[b.id] || b.id;
                 const costText = b.cost
                     ? Object.entries(b.cost)
                         .map(([res, amount]) => `${amount} ${resourceNames[res] || res}`)
@@ -1220,7 +1506,7 @@
         function upgradeBuilding(buildingId) {
             const reason = upgradeBlockReason(buildingId);
             if (reason) {
-                log(reason, 'error');
+                logError(reason);
                 return;
             }
             sendCommand('upgrade_building', { building: buildingId });
@@ -1287,7 +1573,7 @@
             if (!amount) return;
             const n = parseInt(amount);
             if (isNaN(n) || n <= 0) {
-                log('Неверное количество', 'error');
+                logError('Неверное количество');
                 return;
             }
             sendCommand('add_resources', {
@@ -1298,7 +1584,7 @@
         // ===== Map page =====
         // Центр окна так, чтобы всё окно оставалось внутри карты.
         function clampCenter(v) {
-            const limit = MAP_HALF - (MAP_SIDE - 1) / 2;
+            const limit = Math.max(0, mapHalf - (MAP_SIDE - 1) / 2);
             return Math.max(-limit, Math.min(limit, v));
         }
 
@@ -1308,45 +1594,209 @@
             return { x: clampCenter(c.x), y: clampCenter(c.y) };
         }
 
-        function loadMap() {
+        function chunkIndex(v) {
+            return Math.floor(v / MAP_CHUNK_SIZE);
+        }
+
+        function chunkBounds(cx, cy) {
+            return {
+                x1: Math.max(-mapHalf, cx * MAP_CHUNK_SIZE),
+                y1: Math.max(-mapHalf, cy * MAP_CHUNK_SIZE),
+                x2: Math.min(mapHalf, (cx + 1) * MAP_CHUNK_SIZE - 1),
+                y2: Math.min(mapHalf, (cy + 1) * MAP_CHUNK_SIZE - 1)
+            };
+        }
+
+        function getCachedCell(x, y) {
+            const chunk = mapChunks.get(chunkIndex(x) + ',' + chunkIndex(y));
+            return chunk ? chunk.cells.get(x + ',' + y) : undefined;
+        }
+
+        function storeMapChunk(area) {
+            if (typeof area.mapHalf === 'number') {
+                mapHalf = area.mapHalf;
+            }
+            const cells = new Map();
+            for (const c of (area.cells || [])) {
+                cells.set(c.x + ',' + c.y, c);
+            }
+            const key = chunkIndex(area.x1) + ',' + chunkIndex(area.y1);
+            mapChunks.set(key, {
+                x1: area.x1,
+                y1: area.y1,
+                x2: area.x2,
+                y2: area.y2,
+                cells,
+                loadedAt: performance.now()
+            });
+            mapChunksInFlight.delete(key);
+        }
+
+        function ensureVisibleChunks(force = false) {
             if (!connected || !ws) {
-                mapLog('Не подключено к серверу', 'error');
+                if (force) mapLog('Не подключено к серверу', 'error');
                 return;
             }
             const c = currentCenter();
-            const r = (MAP_SIDE - 1) / 2;
-            sendCommand('get_map', { x1: c.x - r, y1: c.y - r, x2: c.x + r, y2: c.y + r });
+            const r = (MAP_SIDE - 1) / 2 + MAP_BUFFER;
+            const minX = Math.max(-mapHalf, c.x - r);
+            const maxX = Math.min(mapHalf, c.x + r);
+            const minY = Math.max(-mapHalf, c.y - r);
+            const maxY = Math.min(mapHalf, c.y + r);
+            const now = performance.now();
+
+            for (let cy = chunkIndex(minY); cy <= chunkIndex(maxY); cy++) {
+                for (let cx = chunkIndex(minX); cx <= chunkIndex(maxX); cx++) {
+                    const key = cx + ',' + cy;
+                    if (mapChunksInFlight.has(key)) continue;
+                    if (!force) {
+                        const cached = mapChunks.get(key);
+                        if (cached && (now - cached.loadedAt < MAP_CHUNK_TTL_MS)) continue;
+                    }
+                    const b = chunkBounds(cx, cy);
+                    if (b.x1 > b.x2 || b.y1 > b.y2) continue;
+                    mapChunksInFlight.add(key);
+                    const cmdId = sendCommand('get_map', { x1: b.x1, y1: b.y1, x2: b.x2, y2: b.y2 });
+                    if (cmdId) {
+                        mapChunkByCmdId.set(cmdId, key);
+                    } else {
+                        mapChunksInFlight.delete(key);
+                    }
+                }
+            }
+        }
+
+        function loadMap() {
+            ensureVisibleChunks(false);
+        }
+
+        function refreshMap() {
+            mapChunks.clear();
+            mapChunksInFlight.clear();
+            mapChunkByCmdId.clear();
+            renderMapFromCache();
+            ensureVisibleChunks(true);
         }
 
         function moveMap(dx, dy) {
             const c = currentCenter();
             mapCenter = { x: clampCenter(c.x + dx * MAP_STEP), y: clampCenter(c.y + dy * MAP_STEP) };
-            loadMap();
+            renderMapFromCache();
+            ensureVisibleChunks(false);
         }
 
         function showHome() {
             mapCenter = null;
-            loadMap();
+            renderMapFromCache();
+            ensureVisibleChunks(false);
         }
 
         let selectedCell = null; // { x, y, cell }
+        let suppressNextMapClick = false;
+        const mapDrag = {
+            active: false,
+            dragged: false,
+            anchorX: 0,
+            anchorY: 0,
+            startX: 0,
+            startY: 0,
+            remX: 0,
+            remY: 0
+        };
 
-        function renderMap(area) {
+        function applyGridOffset(remX, remY) {
             const grid = document.getElementById('map-grid');
-            const width = area.x2 - area.x1 + 1;
-            grid.style.gridTemplateColumns = `repeat(${width}, 12px)`;
+            const base = -MAP_BUFFER * MAP_CELL_STEP;
+            grid.style.transform = `translate(${base + remX}px, ${base + remY}px)`;
+        }
+
+        function initMapDrag() {
+            const viewport = document.getElementById('map-viewport');
+            viewport.addEventListener('mousedown', (e) => {
+                if (e.button !== 0) return;
+                mapDrag.active = true;
+                mapDrag.dragged = false;
+                mapDrag.startX = e.clientX;
+                mapDrag.startY = e.clientY;
+                mapDrag.anchorX = e.clientX;
+                mapDrag.anchorY = e.clientY;
+                mapDrag.remX = 0;
+                mapDrag.remY = 0;
+            });
+            window.addEventListener('mousemove', (e) => {
+                if (!mapDrag.active) return;
+                if (!mapDrag.dragged && Math.hypot(e.clientX - mapDrag.startX, e.clientY - mapDrag.startY) < 5) {
+                    return;
+                }
+                mapDrag.dragged = true;
+                viewport.classList.add('dragging');
+                const dxPx = e.clientX - mapDrag.anchorX;
+                const dyPx = e.clientY - mapDrag.anchorY;
+                const shiftX = -Math.trunc(dxPx / MAP_CELL_STEP);
+                const shiftY = -Math.trunc(dyPx / MAP_CELL_STEP);
+                let centerChanged = false;
+                if (shiftX !== 0 || shiftY !== 0) {
+                    const c = currentCenter();
+                    const nextX = clampCenter(c.x + shiftX);
+                    const nextY = clampCenter(c.y + shiftY);
+                    const appliedX = nextX - c.x;
+                    const appliedY = nextY - c.y;
+                    if (appliedX !== 0 || appliedY !== 0) {
+                        mapDrag.anchorX -= appliedX * MAP_CELL_STEP;
+                        mapDrag.anchorY -= appliedY * MAP_CELL_STEP;
+                        mapCenter = { x: nextX, y: nextY };
+                        centerChanged = true;
+                    }
+                }
+                const c = currentCenter();
+                const limit = Math.max(0, mapHalf - (MAP_SIDE - 1) / 2);
+                let remX = e.clientX - mapDrag.anchorX;
+                let remY = e.clientY - mapDrag.anchorY;
+                if ((c.x <= -limit && remX > 0) || (c.x >= limit && remX < 0)) remX = 0;
+                if ((c.y <= -limit && remY > 0) || (c.y >= limit && remY < 0)) remY = 0;
+                mapDrag.remX = Math.max(-MAP_CELL_STEP, Math.min(MAP_CELL_STEP, remX));
+                mapDrag.remY = Math.max(-MAP_CELL_STEP, Math.min(MAP_CELL_STEP, remY));
+                if (centerChanged) {
+                    renderMapFromCache();
+                    ensureVisibleChunks(false);
+                } else {
+                    applyGridOffset(mapDrag.remX, mapDrag.remY);
+                }
+            });
+            window.addEventListener('mouseup', () => {
+                if (!mapDrag.active) return;
+                const wasDragged = mapDrag.dragged;
+                mapDrag.active = false;
+                mapDrag.dragged = false;
+                mapDrag.remX = 0;
+                mapDrag.remY = 0;
+                viewport.classList.remove('dragging');
+                applyGridOffset(0, 0);
+                if (!wasDragged) return;
+                suppressNextMapClick = true;
+                setTimeout(() => { suppressNextMapClick = false; }, 0);
+            });
+        }
+
+        function renderMapFromCache() {
+            const grid = document.getElementById('map-grid');
+            const c = currentCenter();
+            const halfVis = (MAP_SIDE - 1) / 2;
+            const r = halfVis + MAP_BUFFER;
+            const side = MAP_SIDE + MAP_BUFFER * 2;
+            grid.style.gridTemplateColumns = `repeat(${side}, ${MAP_CELL_PX}px)`;
             grid.innerHTML = '';
 
-            const byCoord = {};
-            for (const c of area.cells) {
-                byCoord[c.x + ',' + c.y] = c;
-            }
-
             const fragment = document.createDocumentFragment();
-            for (let y = area.y1; y <= area.y2; y++) {
-                for (let x = area.x1; x <= area.x2; x++) {
-                    const cell = byCoord[x + ',' + y];
+            for (let y = c.y - r; y <= c.y + r; y++) {
+                for (let x = c.x - r; x <= c.x + r; x++) {
                     const div = document.createElement('div');
+                    if (x < -mapHalf || x > mapHalf || y < -mapHalf || y > mapHalf) {
+                        div.className = 'map-cell out-of-bounds';
+                        fragment.appendChild(div);
+                        continue;
+                    }
+                    const cell = getCachedCell(x, y);
                     div.className = 'map-cell ' + (cell ? cell.type : 'empty');
                     if (cell && cell.type === 'settlement' && cell.owner === playerId) {
                         div.classList.add('own');
@@ -1358,15 +1808,17 @@
                         showCellInfo(cell, x, y);
                     });
                     div.addEventListener('click', () => {
+                        if (suppressNextMapClick) return;
                         selectMapCell(div, cell, x, y);
                     });
                     fragment.appendChild(div);
                 }
             }
             grid.appendChild(fragment);
+            applyGridOffset(mapDrag.remX, mapDrag.remY);
 
             document.getElementById('map-range').textContent =
-                `x: ${area.x1}..${area.x2}, y: ${area.y1}..${area.y2}`;
+                `x: ${c.x - halfVis}..${c.x + halfVis}, y: ${c.y - halfVis}..${c.y + halfVis}`;
         }
 
         function isTargetableCell(cell) {
@@ -1416,7 +1868,7 @@
             info.textContent = `(${x}, ${y}) - ${cellLabel(cell, x, y)}`;
         }
 
-        // ===== Logging =====
+        // ===== Logging and toasts =====
         function log(message, type = '') {
             const logEl = document.getElementById('log');
             const div = document.createElement('div');
@@ -1426,19 +1878,57 @@
             logEl.scrollTop = logEl.scrollHeight;
         }
 
+        function logError(message) {
+            log(message, 'error');
+            showErrorToast(message);
+        }
+
         function mapLog(message, type = '') {
-            const logEl = document.getElementById('map-log');
-            const div = document.createElement('div');
-            div.className = type;
-            div.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
-            logEl.appendChild(div);
-            logEl.scrollTop = logEl.scrollHeight;
+            log(message, type);
+            if (type === 'error') showErrorToast(message);
+        }
+
+        function showErrorToast(message) {
+            const container = document.getElementById('toast-container');
+            if (!container) return;
+            const toast = document.createElement('div');
+            toast.className = 'toast';
+            const text = document.createElement('span');
+            text.className = 'toast-text';
+            text.textContent = message;
+            const closeBtn = document.createElement('button');
+            closeBtn.className = 'toast-close';
+            closeBtn.textContent = '×';
+            closeBtn.title = 'Закрыть';
+            const remove = () => {
+                clearTimeout(timer);
+                toast.remove();
+            };
+            closeBtn.addEventListener('click', remove);
+            toast.appendChild(text);
+            toast.appendChild(closeBtn);
+            container.appendChild(toast);
+            const timer = setTimeout(remove, 5000);
+        }
+
+        function toggleLog() {
+            const panel = document.getElementById('bottom-log');
+            const btn = document.getElementById('log-toggle-btn');
+            const collapsed = panel.classList.toggle('collapsed');
+            document.body.classList.toggle('log-collapsed', collapsed);
+            btn.textContent = collapsed ? 'Развернуть' : 'Свернуть';
         }
 
         // ===== Init =====
         window.onload = () => {
+            initMapDrag();
             showPage(getPageFromHash());
             setInterval(renderTime, TICK_MS);
+            setInterval(() => {
+                if (currentPage === 'map' && connected && !mapDrag.active) {
+                    ensureVisibleChunks(false);
+                }
+            }, 15000);
             connect();
         };
     </script>

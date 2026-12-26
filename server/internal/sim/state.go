@@ -78,9 +78,10 @@ type MarchState struct {
 // PlayerState - состояние одного игрока целиком. ServerTimeUnix - момент
 // снимка (as_of для ресурсов).
 type PlayerState struct {
-	ServerTimeUnix int64             `json:"serverTimeUnix"`
-	Settlements    []SettlementState `json:"settlements"`
-	Marches        []MarchState      `json:"marches"`
+	ServerTimeUnix int64                 `json:"serverTimeUnix"`
+	Settlements    []SettlementState     `json:"settlements"`
+	Marches        []MarchState          `json:"marches"`
+	Reports        []domain.BattleReport `json:"reports"`
 }
 
 // PlayerState собирает снимок состояния игрока: его поселения, его марши и
@@ -92,10 +93,21 @@ type PlayerState struct {
 //
 // Returns: снимок; у неизвестного игрока списки пустые.
 func (e *Engine) PlayerState(playerID string, now int64) *PlayerState {
-	st := &PlayerState{ServerTimeUnix: now, Settlements: []SettlementState{}, Marches: []MarchState{}}
+	st := &PlayerState{
+		ServerTimeUnix: now,
+		Settlements:    []SettlementState{},
+		Marches:        []MarchState{},
+		Reports:        []domain.BattleReport{},
+	}
 	p, ok := e.World.Players[playerID]
 	if !ok {
 		return st
+	}
+	st.Reports = make([]domain.BattleReport, 0, len(p.Reports))
+	for i := len(p.Reports) - 1; i >= 0; i-- {
+		r := *p.Reports[i]
+		r.LootMilli = cloneMilliMap(r.LootMilli)
+		st.Reports = append(st.Reports, r)
 	}
 	own := make(map[string]bool, len(p.SettlementIDs))
 	for _, id := range p.SettlementIDs {
