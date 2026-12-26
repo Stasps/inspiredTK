@@ -20,6 +20,7 @@ const CmdJoinPlayer = "join_player"
 var worldCommands = map[string]bool{
 	"add_resources":        true,
 	"upgrade_building":     true,
+	"upgrade_field":        true,
 	"train_unit":           true,
 	"finish_now":           true,
 	"skip_time":            true,
@@ -80,6 +81,16 @@ func (e *Engine) ApplyCommand(playerID, name string, data map[string]any, now in
 			return err
 		}
 		return e.UpgradeBuilding(playerID, sid, buildingID, now)
+	case "upgrade_field":
+		fieldIndex, ok := ToInt64(data["fieldIndex"])
+		if !ok {
+			return fmt.Errorf("invalid fieldIndex parameter")
+		}
+		sid, err := settlementID()
+		if err != nil {
+			return err
+		}
+		return e.UpgradeField(playerID, sid, int(fieldIndex), now)
 	case "train_unit":
 		unitType, ok := data["unit"].(string)
 		if !ok || unitType == "" {

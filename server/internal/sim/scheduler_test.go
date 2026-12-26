@@ -59,7 +59,8 @@ func TestSchedulerOrdersByFireTimeThenSeq(t *testing.T) {
 func TestBuildFinishesByEventNotBefore(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err != nil {
+	idx := firstFieldIndex(t, v, "rubble_crusher")
+	if err := e.StartFieldConstruction("p1", v.ID, idx, testT0); err != nil {
 		t.Fatalf("start construction: %v", err)
 	}
 	finish := v.BuildJob.FinishUnix
@@ -69,13 +70,13 @@ func TestBuildFinishesByEventNotBefore(t *testing.T) {
 	if fired := e.Advance(finish - 1); fired != 0 {
 		t.Fatalf("no event is due before the finish, fired %d", fired)
 	}
-	if v.BuildJob == nil || v.Buildings["rubble_crusher"] != 0 {
-		t.Fatalf("construction finished early: %+v", v.Buildings)
+	if v.BuildJob == nil || v.Fields[idx].Level != 0 {
+		t.Fatalf("construction finished early: %+v", v.Fields[idx])
 	}
 	if fired := e.Advance(finish); fired != 1 {
 		t.Fatalf("exactly the build event must fire, fired %d", fired)
 	}
-	if v.BuildJob != nil || v.Buildings["rubble_crusher"] != 1 {
+	if v.BuildJob != nil || v.Fields[idx].Level != 1 {
 		t.Fatalf("construction did not finish by event: %+v", v.BuildJob)
 	}
 }
@@ -84,9 +85,9 @@ func TestBuildFinishesByEventNotBefore(t *testing.T) {
 // FireUnix события, а порождённые события применяются в том же Advance.
 func TestAdvanceCatchUpUsesEventTime(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	v := prepareWarSettlement(t, e, 0, 0, testT0)
-	placeCamp(t, e, 6, 8, 3)
-	id, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 6, 8, 10, testT0)
+	v := prepareWarSettlement(t, e, 10, 10, testT0)
+	placeCamp(t, e, 16, 18, 3)
+	id, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 16, 18, 10, testT0)
 	if err != nil {
 		t.Fatalf("send march: %v", err)
 	}
@@ -106,9 +107,9 @@ func TestAdvanceCatchUpUsesEventTime(t *testing.T) {
 
 	// Простой дольше всей цепочки: бой и возврат применяются одним вызовом.
 	e2 := newTestEngine(t, testT0)
-	v2 := prepareWarSettlement(t, e2, 0, 0, testT0)
-	placeCamp(t, e2, 6, 8, 3)
-	if _, err := e2.SendMarch("p1", v2.ID, domain.MarchAttack, 6, 8, 10, testT0); err != nil {
+	v2 := prepareWarSettlement(t, e2, 10, 10, testT0)
+	placeCamp(t, e2, 16, 18, 3)
+	if _, err := e2.SendMarch("p1", v2.ID, domain.MarchAttack, 16, 18, 10, testT0); err != nil {
 		t.Fatalf("send march: %v", err)
 	}
 	e2.Advance(arrive + travel + 1000)
@@ -120,15 +121,15 @@ func TestAdvanceCatchUpUsesEventTime(t *testing.T) {
 // Одновременные прибытия обрабатываются в порядке постановки событий.
 func TestSimultaneousArrivalsResolveInScheduleOrder(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	v := prepareWarSettlement(t, e, 0, 0, testT0)
-	camp := placeCamp(t, e, 6, 8, 3)
+	v := prepareWarSettlement(t, e, 10, 10, testT0)
+	camp := placeCamp(t, e, 16, 18, 3)
 	// Первый отряд слишком слаб и гибнет, второй добивает ослабленный лагерь.
 	// При обратном порядке первый пришёл бы к пустому лагерю и выжил.
-	first, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 6, 8, 1, testT0)
+	first, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 16, 18, 1, testT0)
 	if err != nil {
 		t.Fatalf("send first march: %v", err)
 	}
-	if _, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 6, 8, 10, testT0); err != nil {
+	if _, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 16, 18, 10, testT0); err != nil {
 		t.Fatalf("send second march: %v", err)
 	}
 	e.Advance(e.World.Marches[first].ArriveUnix)
@@ -147,9 +148,9 @@ func TestSimultaneousArrivalsResolveInScheduleOrder(t *testing.T) {
 
 func TestCancelledMarchEventIsDropped(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	v := prepareWarSettlement(t, e, 0, 0, testT0)
-	camp := placeCamp(t, e, 6, 8, 3)
-	id, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 6, 8, 5, testT0)
+	v := prepareWarSettlement(t, e, 10, 10, testT0)
+	camp := placeCamp(t, e, 16, 18, 3)
+	id, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 16, 18, 5, testT0)
 	if err != nil {
 		t.Fatalf("send march: %v", err)
 	}
@@ -179,7 +180,9 @@ func TestCancelledMarchEventIsDropped(t *testing.T) {
 func TestStaleBuildEventDoesNotFinishNextJob(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err != nil {
+	crusherIdx := firstFieldIndex(t, v, "rubble_crusher")
+	greenIdx := firstFieldIndex(t, v, "greenhouse")
+	if err := e.StartFieldConstruction("p1", v.ID, crusherIdx, testT0); err != nil {
 		t.Fatalf("start construction: %v", err)
 	}
 	staleFinish := v.BuildJob.FinishUnix
@@ -187,7 +190,7 @@ func TestStaleBuildEventDoesNotFinishNextJob(t *testing.T) {
 		t.Fatalf("instant complete: %v", err)
 	}
 	// Вторая стройка стартует за секунду до старого дедлайна.
-	if err := e.StartConstruction("p1", v.ID, "greenhouse", staleFinish-1); err != nil {
+	if err := e.StartFieldConstruction("p1", v.ID, greenIdx, staleFinish-1); err != nil {
 		t.Fatalf("start second construction: %v", err)
 	}
 	finish := v.BuildJob.FinishUnix
@@ -195,28 +198,29 @@ func TestStaleBuildEventDoesNotFinishNextJob(t *testing.T) {
 		t.Fatalf("test setup: second job must finish after the stale event (%d <= %d)", finish, staleFinish)
 	}
 	e.Advance(staleFinish)
-	if v.BuildJob == nil || v.Buildings["greenhouse"] != 0 {
+	if v.BuildJob == nil || v.Fields[greenIdx].Level != 0 {
 		t.Fatalf("stale event finished the next job early")
 	}
 	e.Advance(finish)
-	if v.BuildJob != nil || v.Buildings["greenhouse"] != 1 {
+	if v.BuildJob != nil || v.Fields[greenIdx].Level != 1 {
 		t.Fatalf("second job did not finish: %+v", v.BuildJob)
 	}
 }
 
 func TestSchedulerSurvivesSnapshotRoundTrip(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	v := prepareWarSettlement(t, e, 0, 0, testT0)
+	v := prepareWarSettlement(t, e, 10, 10, testT0)
 	// Тестовый лагерь создан в обход генерации мира: ставим его событие
 	// сами, иначе его досоздаст восстановление и счёт событий изменится.
-	camp := placeCamp(t, e, 6, 8, 3)
+	camp := placeCamp(t, e, 16, 18, 3)
 	camp.NextAttackUnix = testT0 + 10*24*3600
 	e.armCamp(camp, testT0)
-	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err != nil {
+	idx := firstFieldIndex(t, v, "rubble_crusher")
+	if err := e.StartFieldConstruction("p1", v.ID, idx, testT0); err != nil {
 		t.Fatalf("start construction: %v", err)
 	}
 	finish := v.BuildJob.FinishUnix
-	id, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 6, 8, 10, testT0)
+	id, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 16, 18, 10, testT0)
 	if err != nil {
 		t.Fatalf("send march: %v", err)
 	}
@@ -230,10 +234,10 @@ func TestSchedulerSurvivesSnapshotRoundTrip(t *testing.T) {
 	}
 	lv := loaded.World.Settlements[v.ID]
 	loaded.Advance(max(finish, arrive))
-	if lv.BuildJob != nil || lv.Buildings["rubble_crusher"] != 1 {
+	if lv.BuildJob != nil || lv.Fields[idx].Level != 1 {
 		t.Fatalf("restored build event did not fire: %+v", lv.BuildJob)
 	}
-	if camp := loaded.World.Camps["tc-6-8"]; camp.Infantry != 0 {
+	if camp := loaded.World.Camps["tc-16-18"]; camp.Infantry != 0 {
 		t.Fatalf("restored march event did not fire: camp %d", camp.Infantry)
 	}
 }
@@ -242,13 +246,14 @@ func TestSchedulerSurvivesSnapshotRoundTrip(t *testing.T) {
 // дедлайнов сущностей.
 func TestLegacySnapshotGetsEventsFromDeadlines(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	v := prepareWarSettlement(t, e, 0, 0, testT0)
-	camp := placeCamp(t, e, 6, 8, 3)
-	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err != nil {
+	v := prepareWarSettlement(t, e, 10, 10, testT0)
+	camp := placeCamp(t, e, 16, 18, 3)
+	idx := firstFieldIndex(t, v, "rubble_crusher")
+	if err := e.StartFieldConstruction("p1", v.ID, idx, testT0); err != nil {
 		t.Fatalf("start construction: %v", err)
 	}
 	finish := v.BuildJob.FinishUnix
-	id, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 6, 8, 10, testT0)
+	id, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 16, 18, 10, testT0)
 	if err != nil {
 		t.Fatalf("send march: %v", err)
 	}
@@ -276,7 +281,7 @@ func TestLegacySnapshotGetsEventsFromDeadlines(t *testing.T) {
 	}
 	lv := loaded.World.Settlements[v.ID]
 	loaded.Advance(max(finish, arrive))
-	if lv.BuildJob != nil || lv.Buildings["rubble_crusher"] != 1 {
+	if lv.BuildJob != nil || lv.Fields[idx].Level != 1 {
 		t.Fatalf("legacy build job did not finish: %+v", lv.BuildJob)
 	}
 	if got := loaded.World.Camps[camp.ID].StockMilli; len(got) != 0 {
@@ -287,7 +292,8 @@ func TestLegacySnapshotGetsEventsFromDeadlines(t *testing.T) {
 func TestSkipTimeShiftsScheduledEvents(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err != nil {
+	idx := firstFieldIndex(t, v, "rubble_crusher")
+	if err := e.StartFieldConstruction("p1", v.ID, idx, testT0); err != nil {
 		t.Fatalf("start construction: %v", err)
 	}
 	remaining := v.BuildJob.FinishUnix - testT0
@@ -298,7 +304,7 @@ func TestSkipTimeShiftsScheduledEvents(t *testing.T) {
 		t.Fatalf("build event must move to now: got %d, %v; want %d", next, ok, testT0)
 	}
 	e.Advance(testT0)
-	if v.BuildJob != nil || v.Buildings["rubble_crusher"] != 1 {
+	if v.BuildJob != nil || v.Fields[idx].Level != 1 {
 		t.Fatalf("skipped construction did not finish: %+v", v.BuildJob)
 	}
 }
@@ -309,7 +315,8 @@ func TestBuildStartInStateAndSkipTime(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	e.Cfg.World.DebugMode = true
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err != nil {
+	idx := firstFieldIndex(t, v, "rubble_crusher")
+	if err := e.StartFieldConstruction("p1", v.ID, idx, testT0); err != nil {
 		t.Fatalf("start construction: %v", err)
 	}
 	finish := v.BuildJob.FinishUnix
@@ -328,8 +335,8 @@ func TestBuildStartInStateAndSkipTime(t *testing.T) {
 // Лагерь без войск не держит события; вернувшиеся выжившие ставят его снова.
 func TestCampIdlesWithoutArmyAndRearmsOnReturn(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	v := newPlayerSettlement(t, e, "p1", 0, 0, testT0)
-	camp := placeCamp(t, e, 6, 8, 30)
+	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	camp := placeCamp(t, e, 16, 18, 30)
 	camp.NextAttackUnix = testT0
 	camp.TargetSettlementID = v.ID
 	camp.ScheduledDepartUnix = testT0

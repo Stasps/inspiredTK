@@ -4,7 +4,14 @@
 package domain
 
 // SnapshotVersion - текущая версия формата снапшота (documentation/save-structure.md).
-const SnapshotVersion = 2
+const SnapshotVersion = 3
+
+// Типы клеток карты (documentation/entity-ids.md).
+const (
+	CellSettleable = "settleable"
+	CellRadarBase  = "radar_base"
+	CellWasteland  = "wasteland"
+)
 
 // Категории складов (documentation/game-design.md, «Склады»).
 const (
@@ -16,8 +23,17 @@ const (
 type Cell struct {
 	X            int    `json:"x"`
 	Y            int    `json:"y"`
+	Type         string `json:"type"`
+	Layout       string `json:"layout,omitempty"`
+	RadarID      string `json:"radarId,omitempty"`
 	SettlementID string `json:"settlementId,omitempty"`
 	CampID       string `json:"campId,omitempty"`
+}
+
+// ResourceField - один из 18 слотов ресурсных полей поселения.
+type ResourceField struct {
+	BuildingKey string `json:"buildingKey"`
+	Level       int    `json:"level"`
 }
 
 // Player - аккаунт игрока. Windows - часы начала боевых окон (UTC), каждое
@@ -66,8 +82,10 @@ type BattleReport struct {
 }
 
 // BuildJob - активное строительство (один слот на поселение).
+// FieldIndex равен -1 для внутреннего здания или 0..17 для слота ресурсного поля.
 type BuildJob struct {
 	BuildingKey string `json:"buildingKey"`
+	FieldIndex  int    `json:"fieldIndex"`
 	TargetLevel int    `json:"targetLevel"`
 	StartUnix   int64  `json:"startUnix"`
 	FinishUnix  int64  `json:"finishUnix"`
@@ -88,6 +106,8 @@ type Settlement struct {
 	Name                string           `json:"name"`
 	X                   int              `json:"x"`
 	Y                   int              `json:"y"`
+	Layout              string           `json:"layout"`
+	Fields              []ResourceField  `json:"fields"`
 	Buildings           map[string]int   `json:"buildings"`
 	ResourcesMilli      map[string]int64 `json:"resourcesMilli"`
 	LastSettledUnix     int64            `json:"lastSettledUnix"`
@@ -114,6 +134,10 @@ type Settlement struct {
 // другой мир: досчёт ресурсов округляется на каждом отрезке времени).
 func (s *Settlement) Clone() *Settlement {
 	c := *s
+	if s.Fields != nil {
+		c.Fields = make([]ResourceField, len(s.Fields))
+		copy(c.Fields, s.Fields)
+	}
 	c.Buildings = make(map[string]int, len(s.Buildings))
 	for k, v := range s.Buildings {
 		c.Buildings[k] = v
@@ -248,6 +272,7 @@ type World struct {
 	Events      []*ScheduledEvent      `json:"events"`
 	CreatedUnix int64                  `json:"createdUnix"`
 	MapSize     int                    `json:"mapSize"`
+	SpawnSector int                    `json:"spawnSector"`
 	Cells       []*Cell                `json:"cells"`
 	Players     map[string]*Player     `json:"players"`
 	Settlements map[string]*Settlement `json:"settlements"`

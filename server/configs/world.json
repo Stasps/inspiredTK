@@ -18,5 +18,29 @@
   "storageCapacityNonFood": 1000,
   "campRewardStock": { "concrete": 300, "plastic": 200, "metal": 100, "food": 400 },
   "windowHours": 3,
-  "windowsPerPlayer": 2
+  "windowsPerPlayer": 2,
+  "starterLayout": "layout_4_4_4_6",
+  "spawnRingWidth": 3,
+  "minSpawnSpacing": 3,
+  "radarBases": [
+    { "id": "radar_center", "x": 0, "y": 0, "deadZoneRadius": 10, "uninhabitableRadius": 3 },
+    { "id": "radar_px_py", "x": 35, "y": 35, "deadZoneRadius": 7, "uninhabitableRadius": 3 },
+    { "id": "radar_px_ny", "x": 35, "y": -35, "deadZoneRadius": 7, "uninhabitableRadius": 3 },
+    { "id": "radar_nx_py", "x": -35, "y": 35, "deadZoneRadius": 7, "uninhabitableRadius": 3 },
+    { "id": "radar_nx_ny", "x": -35, "y": -35, "deadZoneRadius": 7, "uninhabitableRadius": 3 }
+  ],
+  "fieldLayouts": [
+    { "id": "layout_4_4_4_6", "weight": 31, "fields": { "rubble_crusher": 4, "plastic_recycler": 4, "scrapyard": 4, "greenhouse": 6 } },
+    { "id": "layout_5_3_4_6", "weight": 8, "fields": { "rubble_crusher": 5, "plastic_recycler": 3, "scrapyard": 4, "greenhouse": 6 } },
+    { "id": "layout_5_4_3_6", "weight": 8, "fields": { "rubble_crusher": 5, "plastic_recycler": 4, "scrapyard": 3, "greenhouse": 6 } },
+    { "id": "layout_3_5_4_6", "weight": 8, "fields": { "rubble_crusher": 3, "plastic_recycler": 5, "scrapyard": 4, "greenhouse": 6 } },
+    { "id": "layout_4_5_3_6", "weight": 8, "fields": { "rubble_crusher": 4, "plastic_recycler": 5, "scrapyard": 3, "greenhouse": 6 } },
+    { "id": "layout_3_4_5_6", "weight": 8, "fields": { "rubble_crusher": 3, "plastic_recycler": 4, "scrapyard": 5, "greenhouse": 6 } },
+    { "id": "layout_4_3_5_6", "weight": 8, "fields": { "rubble_crusher": 4, "plastic_recycler": 3, "scrapyard": 5, "greenhouse": 6 } },
+    { "id": "layout_3_4_4_7", "weight": 3, "fields": { "rubble_crusher": 3, "plastic_recycler": 4, "scrapyard": 4, "greenhouse": 7 } },
+    { "id": "layout_4_3_4_7", "weight": 3, "fields": { "rubble_crusher": 4, "plastic_recycler": 3, "scrapyard": 4, "greenhouse": 7 } },
+    { "id": "layout_4_4_3_7", "weight": 3, "fields": { "rubble_crusher": 4, "plastic_recycler": 4, "scrapyard": 3, "greenhouse": 7 } },
+    { "id": "layout_3_3_3_9", "weight": 1, "fields": { "rubble_crusher": 3, "plastic_recycler": 3, "scrapyard": 3, "greenhouse": 9 } },
+    { "id": "layout_1_1_1_15", "weight": 1, "fields": { "rubble_crusher": 1, "plastic_recycler": 1, "scrapyard": 1, "greenhouse": 15 } }
+  ]
 }

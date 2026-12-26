@@ -87,11 +87,60 @@ type BuildingInfo struct {
 	IsWall                  bool             `json:"isWall,omitempty"`
 }
 
-// AvailableBuildings returns all buildings from config with their settlement state.
-// Does not change the settlement.
+// FieldInfo - состояние одного из 18 ресурсных полей поселения для клиента.
+type FieldInfo struct {
+	Index                 int              `json:"index"`
+	ID                    string           `json:"id"`
+	Level                 int              `json:"level"`
+	MaxLevel              int              `json:"max_level"`
+	ProductionResource    string           `json:"productionResource"`
+	ProductionPerHour     int64            `json:"productionPerHour"`
+	NextProductionPerHour int64            `json:"nextProductionPerHour,omitempty"`
+	Cost                  map[string]int64 `json:"cost,omitempty"`
+}
+
+// AvailableFields возвращает снимок всех 18 ресурсных полей поселения.
+func (e *Engine) AvailableFields(v *domain.Settlement) []FieldInfo {
+	infos := make([]FieldInfo, 0, len(v.Fields))
+	for i, f := range v.Fields {
+		bc, ok := e.Cfg.BuildingByID[f.BuildingKey]
+		if !ok {
+			continue
+		}
+		info := FieldInfo{
+			Index:              i,
+			ID:                 bc.ID,
+			Level:              f.Level,
+			MaxLevel:           bc.MaxLevel,
+			ProductionResource: bc.ProductionResource,
+		}
+		if f.Level > 0 && f.Level <= len(bc.Levels) {
+			info.ProductionPerHour = bc.Levels[f.Level-1].ProductionPerHour
+		}
+		if f.Level < bc.MaxLevel {
+			next := bc.Levels[f.Level]
+			info.NextProductionPerHour = next.ProductionPerHour
+			if len(next.Cost) > 0 {
+				cost := make(map[string]int64, len(next.Cost))
+				for k, val := range next.Cost {
+					cost[k] = val
+				}
+				info.Cost = cost
+			}
+		}
+		infos = append(infos, info)
+	}
+	return infos
+}
+
+// AvailableBuildings returns internal buildings (excluding resource fields)
+// from config with their settlement state. Does not change the settlement.
 func (e *Engine) AvailableBuildings(v *domain.Settlement) []BuildingInfo {
 	infos := make([]BuildingInfo, 0, len(e.Cfg.Buildings.Buildings))
 	for _, bc := range e.Cfg.Buildings.Buildings {
+		if bc.IsField {
+			continue
+		}
 		level := v.Buildings[bc.ID]
 		info := BuildingInfo{
 			ID:                 bc.ID,
@@ -124,12 +173,14 @@ func (e *Engine) AvailableBuildings(v *domain.Settlement) []BuildingInfo {
 
 // MapCell represents a map cell for client display.
 type MapCell struct {
-	X     int    `json:"x"`
-	Y     int    `json:"y"`
-	Type  string `json:"type"` // "settlement", "camp"
-	ID    string `json:"id,omitempty"`
-	Name  string `json:"name,omitempty"`
-	Owner string `json:"owner,omitempty"`
+	X       int    `json:"x"`
+	Y       int    `json:"y"`
+	Type    string `json:"type"` // "settlement", "camp", "radar_base", "wasteland", "settleable"
+	ID      string `json:"id,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Owner   string `json:"owner,omitempty"`
+	Layout  string `json:"layout,omitempty"`
+	RadarID string `json:"radarId,omitempty"`
 }
 
 // MaxMapAreaSide - предельная сторона запрашиваемой области карты в клетках.
@@ -167,6 +218,7 @@ func (e *Engine) GetMapArea(x1, y1, x2, y2 int) (*MapArea, error) {
 			case c.SettlementID != "":
 				mc.Type = "settlement"
 				mc.ID = c.SettlementID
+				mc.Layout = c.Layout
 				if v, ok := e.World.Settlements[c.SettlementID]; ok {
 					mc.Name = e.settlementName(v)
 					mc.Owner = v.PlayerID
@@ -174,8 +226,16 @@ func (e *Engine) GetMapArea(x1, y1, x2, y2 int) (*MapArea, error) {
 			case c.CampID != "":
 				mc.Type = "camp"
 				mc.ID = c.CampID
+				mc.Layout = c.Layout
+			case c.Type == domain.CellRadarBase:
+				mc.Type = domain.CellRadarBase
+				mc.ID = c.RadarID
+				mc.RadarID = c.RadarID
+			case c.Type == domain.CellWasteland:
+				mc.Type = domain.CellWasteland
 			default:
-				continue
+				mc.Type = domain.CellSettleable
+				mc.Layout = c.Layout
 			}
 			area.Cells = append(area.Cells, mc)
 		}

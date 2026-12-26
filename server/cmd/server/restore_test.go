@@ -297,3 +297,44 @@ func TestRestoreWorldKeepsLast64CmdIDsPerPlayer(t *testing.T) {
 		t.Fatalf("evicted command id: got %q, want c-06", ev.Command.ID)
 	}
 }
+
+// Проверяет, что один http.ServeMux обслуживает раздачу client/index.html по /
+// и /?player=alice с Cache-Control: no-cache и WebSocket по /ws?player=alice.
+func TestHTTPMuxServesClientAndWebSocket(t *testing.T) {
+	clientDir, err := resolveClientDir(filepath.Join("..", "..", "..", "client"))
+	if err != nil {
+		t.Fatalf("resolveClientDir: %v", err)
+	}
+	wsServer := transport.NewServer()
+	srv := httptest.NewServer(newHTTPMux(wsServer, clientDir))
+	defer srv.Close()
+
+	for _, path := range []string{"/", "/?player=alice"} {
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status: got %d, want 200", path, resp.StatusCode)
+		}
+		if got := resp.Header.Get("Cache-Control"); got != "no-cache" {
+			t.Fatalf("GET %s Cache-Control: got %q, want no-cache", path, got)
+		}
+		if !strings.Contains(string(body), "<title>Inspired Kingdoms</title>") {
+			t.Fatalf("GET %s body does not look like client/index.html", path)
+		}
+	}
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?player=alice"
+	conn := dialTestWS(t, wsURL)
+	sendTestCmd(t, conn, "ws-check-1", "add_resources")
+	ev := waitQueuedCommand(t, wsServer)
+	if ev.Command.ID != "ws-check-1" {
+		t.Fatalf("expected command ws-check-1 over /ws, got %+v", ev.Command)
+	}
+}

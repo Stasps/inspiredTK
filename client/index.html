@@ -29,6 +29,8 @@
             --cell-empty: #1b2f1c;
             --cell-settlement: #66bb6a;
             --cell-camp: #ef5350;
+            --cell-radar: #ffb300;
+            --cell-wasteland: #2f2a22;
         }
 
         /* Theme 2: Dark Minimal */
@@ -50,6 +52,8 @@
             --cell-empty: #16213e;
             --cell-settlement: #51cf66;
             --cell-camp: #e94560;
+            --cell-radar: #ffd43b;
+            --cell-wasteland: #2b2d42;
         }
 
         /* Theme 3: Light Sand */
@@ -71,6 +75,8 @@
             --cell-empty: #d7ccc8;
             --cell-settlement: #2e7d32;
             --cell-camp: #c62828;
+            --cell-radar: #f57f17;
+            --cell-wasteland: #a1887f;
         }
 
         /* ===== BASE STYLES ===== */
@@ -408,6 +414,115 @@
         }
         .building button:hover { background: var(--accent-hover); }
         .building button:disabled { background: #555; cursor: not-allowed; }
+        .fields-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+            gap: 10px;
+        }
+        .field-card {
+            background: var(--bg-secondary);
+            padding: 10px;
+            border-radius: 4px;
+            border-left: 4px solid var(--border);
+        }
+        .field-card.res-concrete { border-left-color: #b0bec5; }
+        .field-card.res-plastic { border-left-color: #4dd0e1; }
+        .field-card.res-metal { border-left-color: #ffb74d; }
+        .field-card.res-food { border-left-color: #81c784; }
+        .field-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 6px;
+        }
+        .field-index {
+            font-size: 12px;
+            color: var(--text-secondary);
+        }
+        .field-card button {
+            width: 100%;
+            padding: 6px;
+            margin-top: 6px;
+            background: var(--accent);
+            border: none;
+            border-radius: 4px;
+            color: #000;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        .field-card button:hover:not(:disabled) { background: var(--accent-hover); }
+        .field-card button:disabled { background: #555; color: #bbb; cursor: not-allowed; }
+        .garrison-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+            gap: 8px;
+        }
+        .garrison-item {
+            background: var(--bg-secondary);
+            padding: 8px 10px;
+            border-radius: 4px;
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 6px;
+            font-size: 13px;
+        }
+        .garrison-item .unit-count {
+            color: var(--accent);
+            font-weight: bold;
+        }
+        .march-units-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+            gap: 6px 12px;
+            margin-bottom: 10px;
+        }
+        .march-unit-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            background: var(--bg-secondary);
+            padding: 6px 8px;
+            border-radius: 4px;
+            font-size: 13px;
+        }
+        .march-unit-name {
+            flex: 1;
+            min-width: 0;
+        }
+        .march-unit-row input[type="number"] {
+            width: 60px;
+            padding: 3px 5px;
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            color: var(--text-primary);
+            font-size: 12px;
+        }
+        .march-avail-btn {
+            background: none;
+            border: none;
+            color: var(--accent);
+            cursor: pointer;
+            font-size: 12px;
+            padding: 0 2px;
+            text-decoration: underline;
+            white-space: nowrap;
+        }
+        .march-avail-btn:hover { color: var(--accent-hover); }
+        .march-avail-btn:disabled { color: var(--text-secondary); cursor: default; text-decoration: none; }
+        .march-summary {
+            font-size: 12px;
+            color: var(--text-secondary);
+            margin-bottom: 8px;
+        }
+        .march-form button.secondary {
+            background: var(--bg-secondary);
+            color: var(--text-primary);
+            border: 1px solid var(--border);
+            font-weight: normal;
+        }
+        .march-form button.secondary:hover { background: var(--border); }
 
         .march {
             display: flex;
@@ -670,7 +785,8 @@
             outline: 1px solid var(--text-primary);
             z-index: 10;
         }
-        .map-cell.empty { background: var(--cell-empty); }
+        .map-cell.empty,
+        .map-cell.settleable { background: var(--cell-empty); }
         .map-cell.out-of-bounds {
             background: var(--bg-primary);
             cursor: default;
@@ -678,6 +794,8 @@
         }
         .map-cell.settlement { background: var(--cell-settlement); }
         .map-cell.camp { background: var(--cell-camp); }
+        .map-cell.radar_base { background: var(--cell-radar); }
+        .map-cell.wasteland { background: var(--cell-wasteland); }
         /* Своё поселение - клетка поселения с рамкой цвета текста. */
         .map-cell.settlement.own,
         .swatch.own { box-shadow: inset 0 0 0 2px var(--text-primary); }
@@ -758,7 +876,9 @@
             <span class="header-production" id="prod-food">+0/ч</span>
         </div>
 
+        <a href="#fields" class="nav-link" data-page="fields">🌾 Ресурсы</a>
         <a href="#main" class="nav-link" data-page="main">🏠 Поселение</a>
+        <a href="#train" class="nav-link" data-page="train">⚔️ Обучение</a>
         <a href="#map" class="nav-link" data-page="map">🗺️ Карта</a>
         <a href="#reports" class="nav-link" data-page="reports">📜 Отчёты</a>
 
@@ -769,8 +889,30 @@
         </div>
     </div>
 
+    <!-- ===== FIELDS PAGE ===== -->
+    <div class="content" id="page-fields">
+        <div id="hunger-banner-fields" class="hunger-banner hidden">
+            ⚠️ Голод: добыча ресурсов (кроме еды) -50%, защита поселения -50%. Проверка <span id="hunger-remaining-fields"></span>
+        </div>
+
+        <div class="panel">
+            <div class="settlement-heading">
+                <h2 id="fields-title">Ресурсные поля</h2>
+                <span class="settlement-meta" id="fields-layout-meta"></span>
+            </div>
+            <div class="fields-grid" id="fields-grid"></div>
+            <div id="build-progress-fields" class="progress-container hidden">
+                <div>🔨 Строительство: <span id="build-name-fields"></span> → <span id="build-level-fields"></span> ур.</div>
+                <div class="progress-bar">
+                    <div id="build-bar-fields" class="progress-fill" style="width: 0%"></div>
+                </div>
+                <div class="progress-text">Готово <span id="build-remaining-fields"></span></div>
+            </div>
+        </div>
+    </div>
+
     <!-- ===== MAIN PAGE ===== -->
-    <div class="content" id="page-main">
+    <div class="content hidden" id="page-main">
         <div id="hunger-banner" class="hunger-banner hidden">
             ⚠️ Голод: добыча ресурсов (кроме еды) -50%, защита поселения -50%. Проверка <span id="hunger-remaining"></span>
         </div>
@@ -791,40 +933,34 @@
         </div>
 
         <div class="panel">
-            <div class="settlement-heading">
-                <h2>Армия</h2>
-                <span class="settlement-meta">Прокорм: <strong id="upkeep-value">0</strong> еды/ч</span>
-            </div>
-            <div id="train-progress" class="progress-container hidden">
-                <div>⚔️ Тренировка: <span id="train-current-unit"></span> (<span id="train-count"></span> в очереди)</div>
-                <div class="progress-bar">
-                    <div id="train-bar" class="progress-fill" style="width: 0%"></div>
+            <div class="panel-header-row">
+                <h2>Войска в поселении</h2>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                    <span class="settlement-meta">Прокорм: <strong id="upkeep-value">0</strong> еды/ч</span>
+                    <a href="#train" class="nav-link" style="padding:4px 10px;font-size:12px;margin:0;">⚔️ Обучить войска</a>
                 </div>
-                <div class="progress-text">Следующий <span id="train-remaining"></span></div>
-                <div class="train-queue-list" id="train-queue-list"></div>
             </div>
-            <div class="units-grid" id="units-grid"></div>
+            <div class="garrison-grid" id="garrison-grid">Нет войск</div>
         </div>
 
         <div class="panel">
             <h2>Марши</h2>
-            <form class="march-form" id="march-form" onsubmit="event.preventDefault(); sendMarchForm();">
-                <label>X <input type="number" id="march-x" value="0" required></label>
-                <label>Y <input type="number" id="march-y" value="0" required></label>
-                <label>Юнит
-                    <select id="march-unit">
-                        <option value="militia">Ополченец</option>
-                    </select>
-                </label>
-                <label>Кол-во <input type="number" id="march-count" min="1" value="1" required></label>
-                <label>Тип
-                    <select id="march-type">
-                        <option value="attack">Нападение</option>
-                        <option value="raid">Набег</option>
-                        <option value="reinforce">Подкрепление</option>
-                    </select>
-                </label>
-                <button type="submit">Отправить</button>
+            <form id="march-form" onsubmit="event.preventDefault(); sendMarchForm();">
+                <div class="march-units-grid" id="march-units-grid"></div>
+                <div class="march-summary" id="march-summary">Отряд не выбран</div>
+                <div class="march-form">
+                    <label>X <input type="number" id="march-x" value="0" required></label>
+                    <label>Y <input type="number" id="march-y" value="0" required></label>
+                    <label>Тип
+                        <select id="march-type">
+                            <option value="attack">Нападение</option>
+                            <option value="raid">Набег</option>
+                            <option value="reinforce">Подкрепление</option>
+                        </select>
+                    </label>
+                    <button type="submit">Отправить</button>
+                    <button type="button" class="secondary" onclick="clearMarchInputs()">Очистить</button>
+                </div>
             </form>
             <div id="marches">Нет маршей</div>
             <div class="reinforcements-section">
@@ -849,6 +985,25 @@
                 <button onclick="sendCommand('skip_time', {seconds: 60})">⏪ +1 минута</button>
                 <button onclick="sendCommand('skip_time', {seconds: 3600})">⏪ +1 час</button>
             </div>
+        </div>
+    </div>
+
+    <!-- ===== TRAIN PAGE ===== -->
+    <div class="content hidden" id="page-train">
+        <div class="panel">
+            <div class="settlement-heading">
+                <h2>⚔️ Обучение войск</h2>
+                <span class="settlement-meta">Прокорм: <strong id="upkeep-value-train">0</strong> еды/ч</span>
+            </div>
+            <div id="train-progress" class="progress-container hidden">
+                <div>⚔️ Тренировка: <span id="train-current-unit"></span> (<span id="train-count"></span> в очереди)</div>
+                <div class="progress-bar">
+                    <div id="train-bar" class="progress-fill" style="width: 0%"></div>
+                </div>
+                <div class="progress-text">Следующий <span id="train-remaining"></span></div>
+                <div class="train-queue-list" id="train-queue-list"></div>
+            </div>
+            <div class="units-grid" id="units-grid"></div>
         </div>
     </div>
 
@@ -878,7 +1033,9 @@
                         <span><span class="swatch own" style="background:var(--cell-settlement)"></span>Моё поселение</span>
                         <span><span class="swatch" style="background:var(--cell-settlement)"></span>Поселение</span>
                         <span><span class="swatch" style="background:var(--cell-camp)"></span>Лагерь</span>
-                        <span><span class="swatch" style="background:var(--cell-empty)"></span>Пусто</span>
+                        <span><span class="swatch" style="background:var(--cell-radar)"></span>Radar Base</span>
+                        <span><span class="swatch" style="background:var(--cell-wasteland)"></span>Незаселяемая зона</span>
+                        <span><span class="swatch" style="background:var(--cell-empty)"></span>Заселяемая</span>
                     </div>
                 </div>
             </div>
@@ -947,24 +1104,28 @@
 
         function getPageFromHash() {
             const hash = location.hash.replace('#', '');
-            if (hash === 'map' || hash === 'reports') return hash;
-            return 'main';
+            if (hash === 'main' || hash === 'train' || hash === 'map' || hash === 'reports' || hash === 'fields') return hash;
+            return 'fields';
         }
 
         function showPage(page) {
             currentPage = page;
+            document.getElementById('page-fields').classList.toggle('hidden', page !== 'fields');
             document.getElementById('page-main').classList.toggle('hidden', page !== 'main');
+            document.getElementById('page-train').classList.toggle('hidden', page !== 'train');
             document.getElementById('page-map').classList.toggle('hidden', page !== 'map');
             document.getElementById('page-reports').classList.toggle('hidden', page !== 'reports');
             document.querySelectorAll('.nav-link[data-page]').forEach(link => {
                 link.classList.toggle('active', link.dataset.page === page);
             });
             const titles = {
+                fields: 'Inspired Kingdoms - Ресурсы',
                 main: 'Inspired Kingdoms - Поселение',
+                train: 'Inspired Kingdoms - Обучение',
                 map: 'Inspired Kingdoms - Карта',
                 reports: 'Inspired Kingdoms - Отчёты'
             };
-            document.title = titles[page] || titles.main;
+            document.title = titles[page] || titles.fields;
             // WebSocket не останавливаем: скрытые страницы просто прячутся.
             if (page === 'map') {
                 renderMapFromCache();
@@ -998,7 +1159,15 @@
         const TICK_MS = 250;
 
         // Команды над поселением несут settlementId; сервер проверяет владельца.
-        const SETTLEMENT_COMMANDS = new Set(['upgrade_building', 'train_unit', 'add_resources', 'finish_now', 'send_march']);
+        const SETTLEMENT_COMMANDS = new Set(['upgrade_building', 'upgrade_field', 'train_unit', 'add_resources', 'finish_now', 'send_march']);
+
+        function wsEndpoint() {
+            if (location.protocol === 'http:' || location.protocol === 'https:') {
+                const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+                return `${proto}//${location.host}/ws`;
+            }
+            return 'ws://localhost:8080/ws';
+        }
 
         // ===== WebSocket connection =====
         const RECONNECT_BASE_MS = 1000;
@@ -1095,7 +1264,7 @@
             }
 
             try {
-                const socket = new WebSocket('ws://localhost:8080/ws?player=' + encodeURIComponent(playerId));
+                const socket = new WebSocket(wsEndpoint() + '?player=' + encodeURIComponent(playerId));
                 ws = socket;
 
                 socket.onopen = () => {
@@ -1250,10 +1419,14 @@
             buildReportList();
             if (settlement) {
                 const sName = settlement.name || settlement.id;
+                const layoutLabel = formatLayout(settlement.layout);
                 setText('settlement-name', `${sName} (${settlement.x}, ${settlement.y})`);
+                setText('fields-title', `Ресурсные поля - ${sName}`);
+                setText('fields-layout-meta', layoutLabel ? `Раскладка: ${layoutLabel} (18 полей) | (${settlement.x}, ${settlement.y})` : `(${settlement.x}, ${settlement.y})`);
                 setText('buildings-title', `Здания - ${sName}`);
-                setText('settlement-coords', `ID: ${settlement.id} | координаты: (${settlement.x}, ${settlement.y})`);
+                setText('settlement-coords', `ID: ${settlement.id} | координаты: (${settlement.x}, ${settlement.y})${layoutLabel ? ' | раскладка: ' + layoutLabel : ''}`);
                 setText('upkeep-value', settlement.upkeepPerHour || 0);
+                setText('upkeep-value-train', settlement.upkeepPerHour || 0);
                 for (const id of ['concrete', 'plastic', 'metal', 'food']) {
                     const r = settlement.resources[id] || { ratePerHour: 0 };
                     const prodEl = document.getElementById('prod-' + id);
@@ -1262,10 +1435,12 @@
                         prodEl.classList.toggle('negative', r.ratePerHour < 0);
                     }
                 }
-                // Кнопки зданий и юнитов перестраиваются только по новому состоянию.
-                updateBuildings(settlement.buildings || []);
+                // Поля, здания, гарнизон, обучение и форма марша перестраиваются по новому состоянию.
+                updateFieldsUI(settlement.fields || []);
+                updateBuildings(settlement.buildings || [], settlement.fields || []);
+                updateGarrisonUI(settlement.availableUnits || []);
                 updateUnitsUI(settlement.availableUnits || [], settlement.buildings || []);
-                syncMarchUnitSelect(settlement.availableUnits || []);
+                updateMarchUnitsForm(settlement.availableUnits || []);
             }
             renderTime();
         }
@@ -1300,12 +1475,13 @@
                 }
             }
 
-            const hungerBanner = document.getElementById('hunger-banner');
-            if (hungerBanner) {
-                const isHungry = settlement.hungry && settlement.hungryUntilUnix > now;
-                hungerBanner.classList.toggle('hidden', !isHungry);
-                if (isHungry) {
-                    setText('hunger-remaining', timeLeft(settlement.hungryUntilUnix, now));
+            const isHungry = settlement.hungry && settlement.hungryUntilUnix > now;
+            const hungerText = isHungry ? timeLeft(settlement.hungryUntilUnix, now) : '';
+            for (const [bannerId, remId] of [['hunger-banner', 'hunger-remaining'], ['hunger-banner-fields', 'hunger-remaining-fields']]) {
+                const banner = document.getElementById(bannerId);
+                if (banner) {
+                    banner.classList.toggle('hidden', !isHungry);
+                    if (isHungry) setText(remId, hungerText);
                 }
             }
 
@@ -1314,6 +1490,13 @@
             for (const u of (settlement.availableUnits || [])) {
                 const count = (baseUnits[u.id] || 0) + (training.doneByUnit[u.id] || 0);
                 setText('unit-' + u.id, count);
+                setText('garrison-unit-' + u.id, count);
+                const availBtn = document.getElementById('march-avail-' + u.id);
+                if (availBtn) {
+                    setElementText(availBtn, `(${count})`);
+                    availBtn.disabled = count <= 0;
+                    availBtn.dataset.avail = String(count);
+                }
             }
             updateBuildProgress(settlement.buildJob, now, exactNow);
             updateTrainProgress(training, exactNow);
@@ -1414,18 +1597,59 @@
         function sendMarchForm() {
             const toX = parseInt(document.getElementById('march-x').value, 10);
             const toY = parseInt(document.getElementById('march-y').value, 10);
-            const unit = document.getElementById('march-unit').value;
-            const count = parseInt(document.getElementById('march-count').value, 10);
             const type = document.getElementById('march-type').value;
             if (Number.isNaN(toX) || Number.isNaN(toY)) {
                 logError('Укажите корректные координаты цели');
                 return;
             }
-            if (Number.isNaN(count) || count <= 0) {
-                logError('Количество юнитов должно быть больше 0');
+            const units = {};
+            let total = 0;
+            for (const u of ((settlement && settlement.availableUnits) || [])) {
+                const val = parseInt(marchUnitInputs[u.id] || '0', 10);
+                if (!Number.isNaN(val) && val > 0) {
+                    units[u.id] = val;
+                    total += val;
+                }
+            }
+            if (total <= 0) {
+                logError('Выберите хотя бы одного юнита для отправки');
                 return;
             }
-            sendCommand('send_march', { toX, toY, unit, count, type });
+            sendCommand('send_march', { toX, toY, type, units });
+            clearMarchInputs();
+        }
+
+        function clearMarchInputs() {
+            for (const key of Object.keys(marchUnitInputs)) {
+                delete marchUnitInputs[key];
+            }
+            for (const u of ((settlement && settlement.availableUnits) || [])) {
+                const input = document.getElementById('march-unit-input-' + u.id);
+                if (input) input.value = '';
+            }
+            updateMarchSummary();
+        }
+
+        function updateMarchSummary() {
+            const el = document.getElementById('march-summary');
+            if (!el) return;
+            let total = 0;
+            let minSpeed = Infinity;
+            let carry = 0;
+            for (const u of ((settlement && settlement.availableUnits) || [])) {
+                const n = parseInt(marchUnitInputs[u.id] || '0', 10);
+                if (!Number.isNaN(n) && n > 0) {
+                    total += n;
+                    minSpeed = Math.min(minSpeed, u.speedCellsPerHour);
+                    carry += n * (u.carryCapacity || 0);
+                }
+            }
+            if (total <= 0) {
+                el.textContent = 'Отряд не выбран';
+                return;
+            }
+            const spd = Number.isFinite(minSpeed) ? minSpeed : 0;
+            el.textContent = `Выбрано: ${total} ${pluralRu(total, 'юнит', 'юнита', 'юнитов')} | скорость: ${spd} кл/ч | грузоподъёмность: ${carry}`;
         }
 
         function buildReinforcementList() {
@@ -1545,28 +1769,31 @@
         }
 
         function updateBuildProgress(buildJob, serverNow, exactNow) {
-            const el = document.getElementById('build-progress');
-            if (!buildJob) {
-                el.classList.add('hidden');
-                return;
-            }
-
-            const remaining = buildJob.finishUnix - serverNow;
-            if (remaining <= 0) {
-                el.classList.add('hidden');
-                return;
-            }
-
-            // У стройки из старого снапшота начала нет - полоса пустая.
-            const progress = buildJob.startUnix
+            const active = Boolean(buildJob && buildJob.finishUnix - serverNow > 0);
+            const progress = active && buildJob.startUnix
                 ? percent(exactNow - buildJob.startUnix, buildJob.finishUnix - buildJob.startUnix)
                 : 0;
-
-            setText('build-name', BUILDING_NAMES[buildJob.buildingKey] || buildJob.buildingKey);
-            setText('build-level', buildJob.targetLevel);
-            document.getElementById('build-bar').style.width = progress + '%';
-            setText('build-remaining', timeLeft(buildJob.finishUnix, serverNow));
-            el.classList.remove('hidden');
+            const label = active
+                ? `${BUILDING_NAMES[buildJob.buildingKey] || buildJob.buildingKey}${buildJob.fieldIndex >= 0 ? ` (поле #${buildJob.fieldIndex + 1})` : ''}`
+                : '';
+            const remText = active ? timeLeft(buildJob.finishUnix, serverNow) : '';
+            const targets = [
+                ['build-progress', 'build-name', 'build-level', 'build-bar', 'build-remaining'],
+                ['build-progress-fields', 'build-name-fields', 'build-level-fields', 'build-bar-fields', 'build-remaining-fields']
+            ];
+            for (const [boxId, nameId, lvlId, barId, remId] of targets) {
+                const el = document.getElementById(boxId);
+                if (!el) continue;
+                if (!active) {
+                    el.classList.add('hidden');
+                    continue;
+                }
+                setText(nameId, label);
+                setText(lvlId, buildJob.targetLevel);
+                document.getElementById(barId).style.width = progress + '%';
+                setText(remId, remText);
+                el.classList.remove('hidden');
+            }
         }
 
         function percent(done, total) {
@@ -1666,8 +1893,15 @@
             'rider': 'Всадник',
             'gang_leader': 'Главарь банды'
         };
-        // Сохраняем введённое число N для каждого юнита при обновлении состояния.
+        // Сохраняем введённое число N для обучения и отправки марша при обновлении состояния.
         const unitTrainInputs = {};
+        const marchUnitInputs = {};
+        const RESOURCE_ICONS = { concrete: '🧱', plastic: '♻️', metal: '⚙️', food: '🌾' };
+
+        function formatLayout(layoutId) {
+            if (!layoutId || !layoutId.startsWith('layout_')) return '';
+            return layoutId.slice('layout_'.length).replaceAll('_', '-');
+        }
 
         function formatCost(cost) {
             if (!cost) return '';
@@ -1677,10 +1911,13 @@
                 .join(', ');
         }
 
-        function missingRequirements(requires, buildings) {
+        function missingRequirements(requires, buildings, fields) {
             if (!requires) return [];
             const levels = {};
             for (const b of (buildings || [])) levels[b.id] = b.level;
+            for (const f of (fields || [])) {
+                levels[f.id] = Math.max(levels[f.id] || 0, f.level);
+            }
             const missing = [];
             for (const [reqId, reqLvl] of Object.entries(requires).sort(([a], [b]) => a.localeCompare(b))) {
                 if ((levels[reqId] || 0) < reqLvl) {
@@ -1688,6 +1925,34 @@
                 }
             }
             return missing;
+        }
+
+        function updateFieldsUI(fields) {
+            const grid = document.getElementById('fields-grid');
+            if (!grid) return;
+            grid.innerHTML = '';
+            for (const f of fields) {
+                const card = document.createElement('div');
+                card.className = `field-card res-${f.productionResource}`;
+                const icon = RESOURCE_ICONS[f.productionResource] || '📦';
+                const name = BUILDING_NAMES[f.id] || f.id;
+                const atMax = f.level >= f.max_level;
+                const costText = formatCost(f.cost);
+                const resName = RESOURCE_NAMES[f.productionResource] || f.productionResource;
+                card.innerHTML = `
+                    <div class="field-head">
+                        <strong>${icon} ${name}</strong>
+                        <span class="field-index">#${f.index + 1}</span>
+                    </div>
+                    <div>Уровень: ${f.level} / ${f.max_level}</div>
+                    <div class="building-effect">Добыча: ${f.productionPerHour} ${resName}/ч${!atMax && f.nextProductionPerHour ? ` → ${f.nextProductionPerHour}/ч` : ''}</div>
+                    ${costText && !atMax ? `<div style="font-size:12px">Цена: ${costText}</div>` : ''}
+                    <button onclick="upgradeField(${f.index})" ${atMax ? 'disabled' : ''}>
+                        ${atMax ? 'Макс. уровень' : 'Улучшить'}
+                    </button>
+                `;
+                grid.appendChild(card);
+            }
         }
 
         function buildingEffectText(b) {
@@ -1710,7 +1975,7 @@
             return '';
         }
 
-        function updateBuildings(buildings) {
+        function updateBuildings(buildings, fields) {
             const container = document.getElementById('buildings');
             container.innerHTML = '';
 
@@ -1721,7 +1986,7 @@
                 const name = BUILDING_NAMES[b.id] || b.id;
                 const costText = formatCost(b.cost);
                 const effectText = buildingEffectText(b);
-                const missingReq = missingRequirements(b.requires, buildings);
+                const missingReq = missingRequirements(b.requires, buildings, fields);
                 const atMax = b.level >= b.max_level;
                 const disabled = atMax || missingReq.length > 0;
 
@@ -1737,6 +2002,25 @@
                 `;
 
                 container.appendChild(div);
+            }
+        }
+
+        function updateGarrisonUI(availableUnits) {
+            const grid = document.getElementById('garrison-grid');
+            if (!grid) return;
+            grid.innerHTML = '';
+            for (const u of availableUnits) {
+                const item = document.createElement('div');
+                item.className = 'garrison-item';
+                const name = document.createElement('span');
+                name.textContent = UNIT_NAMES[u.id] || u.id;
+                const count = document.createElement('span');
+                count.className = 'unit-count';
+                count.id = 'garrison-unit-' + u.id;
+                count.textContent = String((settlement && settlement.units && settlement.units[u.id]) || 0);
+                item.appendChild(name);
+                item.appendChild(count);
+                grid.appendChild(item);
             }
         }
 
@@ -1767,18 +2051,21 @@
                 const unlocked = (levels[u.trainBuilding] || 0) >= u.requiredLevel;
                 const savedN = unitTrainInputs[u.id] || 1;
                 const name = UNIT_NAMES[u.id] || u.id;
-                const trainBtnLabel = `+${savedN}`;
 
                 const head = document.createElement('div');
                 head.className = 'unit-head';
                 const title = document.createElement('strong');
                 title.textContent = name;
+                const countWrap = document.createElement('span');
+                countWrap.className = 'unit-stats';
+                countWrap.textContent = 'В поселении: ';
                 const countSpan = document.createElement('span');
                 countSpan.className = 'unit-count';
                 countSpan.id = 'unit-' + u.id;
                 countSpan.textContent = String((settlement && settlement.units && settlement.units[u.id]) || 0);
+                countWrap.appendChild(countSpan);
                 head.appendChild(title);
-                head.appendChild(countSpan);
+                head.appendChild(countWrap);
                 card.appendChild(head);
 
                 const stats = document.createElement('div');
@@ -1808,15 +2095,12 @@
                 input.disabled = !unlocked;
 
                 const trainBtn = document.createElement('button');
-                trainBtn.textContent = trainBtnLabel;
-                trainBtn.title = `Тренировать ${savedN}`;
+                trainBtn.textContent = 'Обучить';
                 trainBtn.disabled = !unlocked;
 
                 input.addEventListener('input', () => {
                     const n = Math.max(1, parseInt(input.value, 10) || 1);
                     unitTrainInputs[u.id] = n;
-                    trainBtn.textContent = `+${n}`;
-                    trainBtn.title = `Тренировать ${n}`;
                 });
 
                 trainBtn.addEventListener('click', () => {
@@ -1828,12 +2112,6 @@
                     unitTrainInputs[u.id] = n;
                     trainUnit(u.id, n);
                 });
-
-                const oneBtn = document.createElement('button');
-                oneBtn.className = 'secondary';
-                oneBtn.textContent = '+1';
-                oneBtn.disabled = !unlocked;
-                oneBtn.addEventListener('click', () => trainUnit(u.id, 1));
 
                 const maxBtn = document.createElement('button');
                 maxBtn.className = 'secondary';
@@ -1847,66 +2125,89 @@
                     }
                     unitTrainInputs[u.id] = maxN;
                     input.value = String(maxN);
-                    trainBtn.textContent = `+${maxN}`;
-                    trainBtn.title = `Тренировать ${maxN}`;
                 });
 
                 row.appendChild(input);
                 row.appendChild(trainBtn);
-                row.appendChild(oneBtn);
                 row.appendChild(maxBtn);
                 card.appendChild(row);
                 grid.appendChild(card);
             }
         }
 
-        function syncMarchUnitSelect(availableUnits) {
-            const sel = document.getElementById('march-unit');
-            if (!sel || !availableUnits || availableUnits.length === 0) return;
-            const prev = sel.value;
-            sel.innerHTML = '';
+        function updateMarchUnitsForm(availableUnits) {
+            const grid = document.getElementById('march-units-grid');
+            if (!grid) return;
+            grid.innerHTML = '';
+            const baseUnits = (settlement && settlement.units) || {};
             for (const u of availableUnits) {
-                const opt = document.createElement('option');
-                opt.value = u.id;
-                opt.textContent = UNIT_NAMES[u.id] || u.id;
-                sel.appendChild(opt);
+                const row = document.createElement('div');
+                row.className = 'march-unit-row';
+
+                const label = document.createElement('span');
+                label.className = 'march-unit-name';
+                label.textContent = UNIT_NAMES[u.id] || u.id;
+
+                const input = document.createElement('input');
+                input.type = 'number';
+                input.min = '0';
+                input.id = 'march-unit-input-' + u.id;
+                input.placeholder = '0';
+                input.value = marchUnitInputs[u.id] ? String(marchUnitInputs[u.id]) : '';
+                input.addEventListener('input', () => {
+                    const n = parseInt(input.value, 10);
+                    if (!Number.isNaN(n) && n > 0) {
+                        marchUnitInputs[u.id] = n;
+                    } else {
+                        delete marchUnitInputs[u.id];
+                    }
+                    updateMarchSummary();
+                });
+
+                const avail = baseUnits[u.id] || 0;
+                const availBtn = document.createElement('button');
+                availBtn.type = 'button';
+                availBtn.className = 'march-avail-btn';
+                availBtn.id = 'march-avail-' + u.id;
+                availBtn.dataset.avail = String(avail);
+                availBtn.textContent = `(${avail})`;
+                availBtn.title = 'Подставить всех доступных юнитов';
+                availBtn.disabled = avail <= 0;
+                availBtn.addEventListener('click', () => {
+                    const n = parseInt(availBtn.dataset.avail || '0', 10);
+                    if (n <= 0) return;
+                    marchUnitInputs[u.id] = n;
+                    input.value = String(n);
+                    updateMarchSummary();
+                });
+
+                row.appendChild(label);
+                row.appendChild(input);
+                row.appendChild(availBtn);
+                grid.appendChild(row);
             }
-            if (availableUnits.some(u => u.id === prev)) {
-                sel.value = prev;
-            }
+            updateMarchSummary();
         }
 
         // Проверка на клиенте до отправки, чтобы не слать заведомо отклоняемую
         // команду. Решает всегда сервер: он проверяет всё заново.
-        function upgradeBuilding(buildingId) {
-            const reason = upgradeBlockReason(buildingId);
+        function upgradeField(fieldIndex) {
+            const reason = fieldUpgradeBlockReason(fieldIndex);
             if (reason) {
                 logError(reason);
                 return;
             }
-            sendCommand('upgrade_building', { building: buildingId });
+            sendCommand('upgrade_field', { fieldIndex });
         }
 
-        // Возвращает причину отказа или пустую строку. Лимиты складов раздельные
-        // для каждого ресурса (concrete, plastic, metal, food).
-        function upgradeBlockReason(buildingId) {
-            const b = settlement?.buildings.find(x => x.id === buildingId);
-            if (!b) return '';
-            if (b.level >= b.max_level) return 'Достигнут максимальный уровень';
-
-            const missingReq = missingRequirements(b.requires, settlement.buildings);
-            if (missingReq.length > 0) {
-                return 'Требуется: ' + missingReq.join(', ');
-            }
-
+        function costBlockReason(cost) {
             const elapsed = Math.ceil((performance.now() - stateReceivedAt) / 1000);
             const job = settlement.buildJob;
             if (job && job.finishUnix > stateServerUnix + elapsed) {
                 return 'Стройка занята';
             }
-
             const missing = [];
-            for (const [id, units] of Object.entries(b.cost || {})) {
+            for (const [id, units] of Object.entries(cost || {})) {
                 const r = settlement.resources[id];
                 if (!r) continue;
                 const cap = storageCapMilli(settlement, id);
@@ -1924,6 +2225,36 @@
                 missing.push(`${RESOURCE_NAMES[id] || id} ${Math.ceil(need / 1000)} (${wait})`);
             }
             return missing.length ? 'Не хватает: ' + missing.join(', ') : '';
+        }
+
+        function fieldUpgradeBlockReason(fieldIndex) {
+            const f = settlement?.fields?.find(x => x.index === fieldIndex);
+            if (!f) return '';
+            if (f.level >= f.max_level) return 'Достигнут максимальный уровень';
+            return costBlockReason(f.cost);
+        }
+
+        function upgradeBuilding(buildingId) {
+            const reason = upgradeBlockReason(buildingId);
+            if (reason) {
+                logError(reason);
+                return;
+            }
+            sendCommand('upgrade_building', { building: buildingId });
+        }
+
+        // Возвращает причину отказа или пустую строку. Лимиты складов раздельные
+        // для каждого ресурса (concrete, plastic, metal, food).
+        function upgradeBlockReason(buildingId) {
+            const b = settlement?.buildings.find(x => x.id === buildingId);
+            if (!b) return '';
+            if (b.level >= b.max_level) return 'Достигнут максимальный уровень';
+
+            const missingReq = missingRequirements(b.requires, settlement.buildings, settlement.fields);
+            if (missingReq.length > 0) {
+                return 'Требуется: ' + missingReq.join(', ');
+            }
+            return costBlockReason(b.cost);
         }
 
         // Время выводится как в Travian Kingdoms: «через 00:05:17 в 19:58:08».
@@ -2232,15 +2563,23 @@
         }
 
         function cellLabel(cell, x, y) {
-            if (!cell) return 'пустая клетка';
+            if (!cell) return 'загрузка...';
+            const layout = formatLayout(cell.layout);
+            const layoutSuffix = layout ? ` [${layout}]` : '';
             switch (cell.type) {
                 case 'settlement': {
                     const sName = cell.name || cell.id;
-                    if (cell.owner === playerId) return `${sName} (ваше)`;
-                    return cell.owner ? `${sName} (владелец: ${cell.owner})` : sName;
+                    if (cell.owner === playerId) return `${sName} (ваше)${layoutSuffix}`;
+                    return cell.owner ? `${sName} (владелец: ${cell.owner})${layoutSuffix}` : `${sName}${layoutSuffix}`;
                 }
                 case 'camp':
-                    return `лагерь мародёров ${cell.id}`;
+                    return `лагерь мародёров ${cell.id}${layoutSuffix}`;
+                case 'radar_base':
+                    return `площадка Radar Base (${cell.radarId || cell.id})`;
+                case 'wasteland':
+                    return 'незаселяемая зона Radar Base';
+                case 'settleable':
+                    return `заселяемая клетка${layoutSuffix}`;
                 default:
                     return cell.type;
             }

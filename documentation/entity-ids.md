@@ -73,6 +73,7 @@
 | `settleable`          | заселяемая клетка                       |
 | `outpost`             | Outpost                                 |
 | `radar_base`          | Radar Base (площадка Satellite Station) |
+| `wasteland`           | незаселяемая пустошь вокруг Radar Base  |
 | `marauder_camp`       | Marauder Camp                           |
 | `marauder_settlement` | Marauder Settlement                     |
 

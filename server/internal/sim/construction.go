@@ -17,11 +17,29 @@ func (e *Engine) StartConstruction(playerID, settlementID, buildingKey string, n
 	return e.startConstruction(v, buildingKey, now)
 }
 
+// effectiveBuildingLevel возвращает уровень внутреннего здания либо
+// максимальный уровень среди всех ресурсных полей этого типа в поселении.
+func (e *Engine) effectiveBuildingLevel(v *domain.Settlement, buildingID string) int {
+	if bc, ok := e.Cfg.BuildingByID[buildingID]; ok && bc.IsField {
+		maxLvl := 0
+		for _, f := range v.Fields {
+			if f.BuildingKey == buildingID && f.Level > maxLvl {
+				maxLvl = f.Level
+			}
+		}
+		return maxLvl
+	}
+	return v.Buildings[buildingID]
+}
+
 // startConstruction - тело StartConstruction без проверки владения.
 func (e *Engine) startConstruction(v *domain.Settlement, buildingKey string, now int64) error {
 	bc, ok := e.Cfg.BuildingByID[buildingKey]
 	if !ok {
 		return fmt.Errorf("unknown building %q", buildingKey)
+	}
+	if bc.IsField {
+		return fmt.Errorf("building %q is a resource field: use upgrade_field", buildingKey)
 	}
 	e.advanceSettlement(v, now)
 	if v.BuildJob != nil {
@@ -33,7 +51,7 @@ func (e *Engine) startConstruction(v *domain.Settlement, buildingKey string, now
 	}
 	for _, reqID := range sortedKeys(bc.Requires) {
 		reqLvl := bc.Requires[reqID]
-		if v.Buildings[reqID] < reqLvl {
+		if e.effectiveBuildingLevel(v, reqID) < reqLvl {
 			return fmt.Errorf("settlement %s: building %q requires %s level %d", v.ID, buildingKey, reqID, reqLvl)
 		}
 	}
@@ -45,6 +63,7 @@ func (e *Engine) startConstruction(v *domain.Settlement, buildingKey string, now
 	finish := now + e.effectiveBuildSeconds(v, lvl.BuildSeconds)
 	v.BuildJob = &domain.BuildJob{
 		BuildingKey: buildingKey,
+		FieldIndex:  -1,
 		TargetLevel: target,
 		StartUnix:   now,
 		FinishUnix:  finish,
@@ -53,6 +72,58 @@ func (e *Engine) startConstruction(v *domain.Settlement, buildingKey string, now
 	e.armHungerCheck(v, now)
 	e.touch(v.PlayerID)
 	return nil
+}
+
+// StartFieldConstruction ставит улучшение слота ресурсного поля fieldIndex
+// (0..17) в единую очередь строительства поселения.
+func (e *Engine) StartFieldConstruction(playerID, settlementID string, fieldIndex int, now int64) error {
+	v, err := e.ownedSettlement(playerID, settlementID)
+	if err != nil {
+		return err
+	}
+	if fieldIndex < 0 || fieldIndex >= len(v.Fields) {
+		return fmt.Errorf("settlement %s: field index %d out of range [0, %d)", v.ID, fieldIndex, len(v.Fields))
+	}
+	e.advanceSettlement(v, now)
+	if v.BuildJob != nil {
+		return fmt.Errorf("settlement %s: build queue is busy", v.ID)
+	}
+	field := v.Fields[fieldIndex]
+	bc, ok := e.Cfg.BuildingByID[field.BuildingKey]
+	if !ok {
+		return fmt.Errorf("unknown field building %q", field.BuildingKey)
+	}
+	if field.Level >= bc.MaxLevel {
+		return fmt.Errorf("settlement %s: field %d (%s) already at max level %d", v.ID, fieldIndex, field.BuildingKey, bc.MaxLevel)
+	}
+	for _, reqID := range sortedKeys(bc.Requires) {
+		reqLvl := bc.Requires[reqID]
+		if e.effectiveBuildingLevel(v, reqID) < reqLvl {
+			return fmt.Errorf("settlement %s: field %q requires %s level %d", v.ID, field.BuildingKey, reqID, reqLvl)
+		}
+	}
+	target := field.Level + 1
+	lvl := bc.Levels[target-1]
+	if err := e.spend(v, lvl.Cost, 1); err != nil {
+		return err
+	}
+	finish := now + e.effectiveBuildSeconds(v, lvl.BuildSeconds)
+	v.BuildJob = &domain.BuildJob{
+		BuildingKey: field.BuildingKey,
+		FieldIndex:  fieldIndex,
+		TargetLevel: target,
+		StartUnix:   now,
+		FinishUnix:  finish,
+		EventID:     e.schedule(domain.EventBuildFinish, v.ID, finish),
+	}
+	e.armHungerCheck(v, now)
+	e.touch(v.PlayerID)
+	return nil
+}
+
+// UpgradeField - алиас StartFieldConstruction для обработчика команд.
+func (e *Engine) UpgradeField(playerID, settlementID string, fieldIndex int, now int64) error {
+	return e.StartFieldConstruction(playerID, settlementID, fieldIndex, now)
 }
 
 // effectiveBuildSeconds применяет ускорение строительства от уровня штаба
@@ -95,7 +166,11 @@ func (e *Engine) completeConstruction(v *domain.Settlement) {
 func (e *Engine) finishBuildJob(v *domain.Settlement) {
 	job := v.BuildJob
 	e.settle(v, job.FinishUnix)
-	v.Buildings[job.BuildingKey] = job.TargetLevel
+	if job.FieldIndex >= 0 && job.FieldIndex < len(v.Fields) {
+		v.Fields[job.FieldIndex].Level = job.TargetLevel
+	} else {
+		v.Buildings[job.BuildingKey] = job.TargetLevel
+	}
 	v.BuildJob = nil
 }
 

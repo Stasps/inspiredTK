@@ -179,7 +179,7 @@ func TestProductionRateMatchesAccrual(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	e.Cfg.World.BaseProductionPerHour = 7
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	v.Buildings["rubble_crusher"] = 1
+	v.Fields[0].Level = 1
 	for resID := range v.ResourcesMilli {
 		v.ResourcesMilli[resID] = 0
 	}
@@ -189,5 +189,77 @@ func TestProductionRateMatchesAccrual(t *testing.T) {
 		if got := v.ResourcesMilli[resID]; got != rate*1000 {
 			t.Fatalf("%s: accrued %d milli in an hour, rate says %d/h", resID, got, rate)
 		}
+	}
+}
+
+// Проверяет генерацию 5 площадок Radar Base, незаселяемых квадратов
+// wasteland 7x7 вокруг них и раскладок 18 полей на settleable-клетках.
+func TestWorldGenerationRadarBasesWastelandAndLayouts(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	for _, rb := range e.Cfg.World.RadarBases {
+		center := e.World.CellAt(rb.X, rb.Y)
+		if center == nil || center.Type != domain.CellRadarBase || center.RadarID != rb.ID {
+			t.Fatalf("radar base %s missing at (%d,%d): %+v", rb.ID, rb.X, rb.Y, center)
+		}
+		if err := e.CreatePlayer("p_"+rb.ID, "Bad", rb.X, rb.Y, 10, 19, testT0); err == nil {
+			t.Fatalf("CreatePlayer must reject radar_base (%d,%d)", rb.X, rb.Y)
+		}
+		for dy := -rb.UninhabitableRadius; dy <= rb.UninhabitableRadius; dy++ {
+			for dx := -rb.UninhabitableRadius; dx <= rb.UninhabitableRadius; dx++ {
+				if dx == 0 && dy == 0 {
+					continue
+				}
+				c := e.World.CellAt(rb.X+dx, rb.Y+dy)
+				if c == nil || c.Type != domain.CellWasteland || c.CampID != "" || c.Layout != "" {
+					t.Fatalf("expected clean wasteland at (%d,%d): %+v", rb.X+dx, rb.Y+dy, c)
+				}
+			}
+		}
+	}
+	for _, c := range e.World.Cells {
+		if c.Type == domain.CellSettleable {
+			if len(e.Cfg.ExpandLayout(c.Layout)) != 18 {
+				t.Fatalf("settleable cell (%d,%d) has invalid layout %q", c.X, c.Y, c.Layout)
+			}
+		}
+	}
+	// Внутри круглой мёртвой зоны (5, 0) (R=10), но вне квадрата wasteland 7x7 -
+	// заселение вручную (будущая колонизация) разрешено.
+	if err := e.CreatePlayer("colonist", "Colonist", 5, 0, 10, 19, testT0); err != nil {
+		t.Fatalf("CreatePlayer inside spawn dead zone outside wasteland must succeed: %v", err)
+	}
+}
+
+// Проверяет спиральный спавн: все игроки получают starterLayout (4-4-4-6),
+// пропускаются мёртвые зоны всех 5 Radar Base, а соседние игроки разнесены
+// по разным секторам кольца.
+func TestSpiralSpawnSkipsDeadZonesAndAlternatesSectors(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	e.Cfg.World.DebugMode = true
+	seenOctants := make(map[int]bool)
+	prevOct := -1
+	for i := 0; i < 12; i++ {
+		pid := fmt.Sprintf("sp%d", i+1)
+		info, err := e.JoinPlayer(pid, testT0)
+		if err != nil {
+			t.Fatalf("join %s: %v", pid, err)
+		}
+		ref := info.Settlements[0]
+		s := e.World.Settlements[ref.ID]
+		if s.Layout != e.Cfg.World.StarterLayout || len(s.Fields) != 18 {
+			t.Fatalf("%s got layout %q with %d fields, want %q and 18", pid, s.Layout, len(s.Fields), e.Cfg.World.StarterLayout)
+		}
+		if e.isInsideDeadZone(s.X, s.Y) {
+			t.Fatalf("%s spawned inside a dead zone at (%d,%d)", pid, s.X, s.Y)
+		}
+		oct := cellOctant(s.X, s.Y)
+		if i > 0 && oct == prevOct {
+			t.Fatalf("%s spawned in the same octant %d as previous player", pid, oct)
+		}
+		prevOct = oct
+		seenOctants[oct] = true
+	}
+	if len(seenOctants) < 8 {
+		t.Fatalf("expected players spread across all 8 octants, got %d: %+v", len(seenOctants), seenOctants)
 	}
 }

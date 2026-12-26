@@ -84,11 +84,11 @@ func TestJournalReplayGivesSameWorld(t *testing.T) {
 	r.cmd(testT0+40, "bob", "add_resources", map[string]any{"settlementId": bob, "concrete": 2000, "food": 300})
 	r.cmd(testT0+41, "alice", "train_unit", map[string]any{"settlementId": alice, "unit": "militia", "count": 3})
 	r.cmd(testT0+77, "bob", "upgrade_building", map[string]any{"settlementId": bob, "building": "barracks"})
-	r.cmd(testT0+78, "bob", "upgrade_building", map[string]any{"settlementId": bob, "building": "greenhouse"})
+	r.cmd(testT0+78, "bob", "upgrade_field", map[string]any{"settlementId": bob, "fieldIndex": 12})
 	for at := testT0 + 100; at < testT0+2000; at += 37 {
 		r.read(at)
 	}
-	r.cmd(testT0+1500, "alice", "upgrade_building", map[string]any{"settlementId": alice, "building": "greenhouse"})
+	r.cmd(testT0+1500, "alice", "upgrade_field", map[string]any{"settlementId": alice, "fieldIndex": 12})
 	r.cmd(testT0+1600, "alice", "finish_now", map[string]any{"settlementId": alice})
 	r.cmd(testT0+1601, "bob", "finish_now", map[string]any{"settlementId": bob})
 	r.cmd(testT0+1602, "bob", "train_unit", map[string]any{"settlementId": bob, "unit": "militia", "count": 5})
@@ -132,13 +132,13 @@ func TestReadDoesNotChangeWorld(t *testing.T) {
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
 	v.Buildings["barracks"] = 1
 	v.Units = map[string]int{"militia": 15}
+	if err := e.StartConstruction("p1", v.ID, "hq", testT0); err != nil {
+		t.Fatalf("start construction: %v", err)
+	}
 	v.ResourcesMilli["food"] = 10_000
 	v.TrainQueue = []domain.TrainOrder{{UnitType: "militia", Count: 1}, {UnitType: "guard", Count: 1}}
 	v.TrainNextFinishUnix = testT0 + 30
 	v.HungerCheckUnix = testT0 + HungerIntervalSeconds
-	if err := e.StartConstruction("p1", v.ID, "hq", testT0); err != nil {
-		t.Fatalf("start construction: %v", err)
-	}
 	before := worldJSON(t, e.World)
 	later := testT0 + 2*HungerIntervalSeconds
 	st := e.PlayerState("p1", later)
@@ -175,7 +175,7 @@ func TestJournalReplayWithMarchesAndReinforcements(t *testing.T) {
 	r.cmd(testT0+1, "bob", CmdJoinPlayer, nil)
 	alice, bob := r.settlement("alice"), r.settlement("bob")
 	bobS := live.World.Settlements[bob]
-	r.cmd(testT0+2, "alice", "add_resources", map[string]any{"settlementId": alice, "concrete": 2000, "metal": 1000, "food": 1000})
+	r.cmd(testT0+2, "alice", "add_resources", map[string]any{"settlementId": alice, "concrete": 2000, "plastic": 2000, "metal": 1000, "food": 1000})
 	r.cmd(testT0+3, "alice", "upgrade_building", map[string]any{"settlementId": alice, "building": "barracks"})
 	r.cmd(testT0+4, "alice", "finish_now", map[string]any{"settlementId": alice})
 	r.cmd(testT0+5, "alice", "train_unit", map[string]any{"settlementId": alice, "unit": "militia", "count": 10})
@@ -286,5 +286,63 @@ func TestJournalReplayV030Gameplay(t *testing.T) {
 	}
 	if r.failed != 0 {
 		t.Fatalf("expected all v0.3.0 commands to succeed, got %d failed", r.failed)
+	}
+}
+
+func TestJournalReplayV031FieldsAndSpiral(t *testing.T) {
+	live := newTestEngine(t, testT0)
+	live.Cfg.World.DebugMode = true
+	live.Cfg.World.BaseProductionPerHour = 10
+	snapshot := worldJSON(t, live.World)
+
+	r := &liveRun{t: t, e: live}
+	r.cmd(testT0, "alice", CmdJoinPlayer, nil)
+	r.cmd(testT0+1, "bob", CmdJoinPlayer, nil)
+	r.cmd(testT0+2, "carol", CmdJoinPlayer, nil)
+	alice := r.settlement("alice")
+	bobS := live.World.Settlements[r.settlement("bob")]
+
+	r.cmd(testT0+3, "alice", "add_resources", map[string]any{"settlementId": alice, "concrete": 15000, "plastic": 15000, "metal": 15000, "food": 15000})
+	// Прокачиваем первое поле rubble_crusher до 5 ур., чтобы открыть concrete_plant.
+	for lvl := 1; lvl <= 5; lvl++ {
+		r.cmd(testT0+int64(10+lvl*2), "alice", "upgrade_field", map[string]any{"settlementId": alice, "fieldIndex": 0})
+		r.cmd(testT0+int64(11+lvl*2), "alice", "finish_now", map[string]any{"settlementId": alice})
+	}
+	// Поднимаем hq до 5 ур. и строим concrete_plant.
+	for lvl := 2; lvl <= 5; lvl++ {
+		r.cmd(testT0+int64(30+lvl*2), "alice", "upgrade_building", map[string]any{"settlementId": alice, "building": "hq"})
+		r.cmd(testT0+int64(31+lvl*2), "alice", "finish_now", map[string]any{"settlementId": alice})
+	}
+	r.cmd(testT0+50, "alice", "upgrade_building", map[string]any{"settlementId": alice, "building": "concrete_plant"})
+	r.cmd(testT0+51, "alice", "finish_now", map[string]any{"settlementId": alice})
+	r.cmd(testT0+52, "alice", "upgrade_building", map[string]any{"settlementId": alice, "building": "barracks"})
+	r.cmd(testT0+53, "alice", "finish_now", map[string]any{"settlementId": alice})
+	r.cmd(testT0+54, "alice", "train_unit", map[string]any{"settlementId": alice, "unit": "militia", "count": 4})
+	r.cmd(testT0+55, "alice", "train_unit", map[string]any{"settlementId": alice, "unit": "guard", "count": 2})
+	r.cmd(testT0+56, "alice", "finish_now", map[string]any{"settlementId": alice})
+	r.cmd(testT0+60, "alice", "send_march", map[string]any{
+		"settlementId": alice, "type": "attack", "toX": bobS.X, "toY": bobS.Y,
+		"units": map[string]any{"militia": 3, "guard": 1},
+	})
+	r.read(testT0 + 70)
+	final := testT0 + 12*3600
+	live.Advance(final)
+
+	var w domain.World
+	if err := json.Unmarshal([]byte(snapshot), &w); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+	restored := NewEngine(live.Cfg, &w, persistence.NewEventLog(io.Discard))
+	for _, rec := range r.records {
+		_ = restored.ReplayRecord(rec)
+	}
+	restored.Advance(final)
+
+	got, want := worldJSON(t, restored.World), worldJSON(t, live.World)
+	if got != want {
+		t.Fatalf("replayed v0.3.1 world differs from live\nlive:     %.600s\nreplayed: %.600s", want, got)
+	}
+	if r.failed != 0 {
+		t.Fatalf("expected all v0.3.1 commands to succeed, got %d failed", r.failed)
 	}
 }

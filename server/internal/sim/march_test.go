@@ -43,7 +43,7 @@ func prepareWarSettlement(t *testing.T, e *Engine, x, y int, now int64) *domain.
 
 func TestMarchProvisionTiersAndTravelTime(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	v := prepareWarSettlement(t, e, 0, 0, testT0)
+	v := prepareWarSettlement(t, e, 10, 10, testT0)
 
 	cases := []struct {
 		name        string
@@ -51,10 +51,10 @@ func TestMarchProvisionTiersAndTravelTime(t *testing.T) {
 		wantPerUnit int64
 		wantTravel  int64
 	}{
-		{"exactly 10 cells", 6, 8, 10, 6000},          // sqrt(36+64) = 10
-		{"exactly 30 cells", 0, 30, 25, 18000},        // ровно 30 клеток
-		{"31 cells", 0, 31, 50, 18600},                // свыше 30
-		{"10.6 cells rounds to tier 25", 7, 8, 25, 0}, // sqrt(49+64) ~ 10.63
+		{"exactly 10 cells", 16, 18, 10, 6000},          // sqrt(36+64) = 10
+		{"exactly 30 cells", 10, 40, 25, 18000},         // ровно 30 клеток
+		{"31 cells", 10, 41, 50, 18600},                 // свыше 30
+		{"10.6 cells rounds to tier 25", 17, 18, 25, 0}, // sqrt(49+64) ~ 10.63
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -86,10 +86,10 @@ func TestMarchProvisionTiersAndTravelTime(t *testing.T) {
 
 func TestCancelMarchRefundsProvisionAndReturnsTroops(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	v := prepareWarSettlement(t, e, 0, 0, testT0)
-	placeCamp(t, e, 6, 8, 1)
+	v := prepareWarSettlement(t, e, 10, 10, testT0)
+	placeCamp(t, e, 16, 18, 1)
 
-	id, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 6, 8, 5, testT0)
+	id, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 16, 18, 5, testT0)
 	if err != nil {
 		t.Fatalf("send march: %v", err)
 	}
@@ -120,10 +120,10 @@ func TestCancelMarchRefundsProvisionAndReturnsTroops(t *testing.T) {
 
 func TestCampBattleVictoryLootAndReturn(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	v := prepareWarSettlement(t, e, 0, 0, testT0)
-	camp := placeCamp(t, e, 6, 8, 3)
+	v := prepareWarSettlement(t, e, 10, 10, testT0)
+	camp := placeCamp(t, e, 16, 18, 3)
 
-	id, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 6, 8, 10, testT0)
+	id, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 16, 18, 10, testT0)
 	if err != nil {
 		t.Fatalf("send march: %v", err)
 	}
@@ -154,14 +154,14 @@ func TestCampBattleVictoryLootAndReturn(t *testing.T) {
 
 func TestMarchFailsWithoutTroopsOrFood(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	v := newPlayerSettlement(t, e, "p1", 0, 0, testT0)
-	placeCamp(t, e, 6, 8, 1)
-	if _, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 6, 8, 1, testT0); err == nil {
+	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	placeCamp(t, e, 16, 18, 1)
+	if _, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 16, 18, 1, testT0); err == nil {
 		t.Fatalf("march without troops must fail")
 	}
 	v.Units = map[string]int{"militia": 5}
 	v.ResourcesMilli["food"] = 0
-	if _, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 6, 8, 1, testT0); err == nil {
+	if _, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 16, 18, 1, testT0); err == nil {
 		t.Fatalf("march without provisions must fail")
 	}
 	if v.Units["militia"] != 5 {
@@ -171,14 +171,15 @@ func TestMarchFailsWithoutTroopsOrFood(t *testing.T) {
 
 func TestSimultaneousSpendsDoNotDoubleCharge(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	v := newPlayerSettlement(t, e, "p1", 0, 0, testT0)
+	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
 	v.Buildings = map[string]int{"hq": 1, "barracks": 1}
-	v.ResourcesMilli = map[string]int64{"concrete": 100_000, "plastic": 10_000, "metal": 50_000, "food": 500_000}
+	v.ResourcesMilli = map[string]int64{"concrete": 85_000, "plastic": 65_000, "metal": 30_000, "food": 500_000}
 
 	if err := e.StartTraining("p1", v.ID, 1, testT0); err != nil {
 		t.Fatalf("training: %v", err)
 	}
-	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err == nil {
+	idx := firstFieldIndex(t, v, "rubble_crusher")
+	if err := e.StartFieldConstruction("p1", v.ID, idx, testT0); err == nil {
 		t.Fatalf("construction must fail: concrete already spent on training")
 	}
 	if v.ResourcesMilli["concrete"] != 0 {
@@ -191,13 +192,13 @@ func TestSimultaneousSpendsDoNotDoubleCharge(t *testing.T) {
 
 func TestCampLootLimitedByCarryCapacity(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	v := prepareWarSettlement(t, e, 0, 0, testT0)
-	camp := placeCamp(t, e, 6, 8, 0)
+	v := prepareWarSettlement(t, e, 10, 10, testT0)
+	camp := placeCamp(t, e, 16, 18, 0)
 	camp.StockMilli = map[string]int64{
 		"concrete": 300_000,
 		"metal":    100_000,
 	}
-	id, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 6, 8, 4, testT0)
+	id, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 16, 18, 4, testT0)
 	if err != nil {
 		t.Fatalf("send march: %v", err)
 	}
@@ -236,8 +237,8 @@ func TestCampLootLimitedByCarryCapacity(t *testing.T) {
 
 func TestPvPLootLimitedByCarryCapacityAndReported(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	attacker := newPlayerSettlement(t, e, "p1", 0, 0, testT0)
-	defender := newPlayerSettlement(t, e, "p2", 3, 4, testT0)
+	attacker := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	defender := newPlayerSettlement(t, e, "p2", 13, 14, testT0)
 
 	// Атакующий отправляет 2 байкера (грузоподъёмность 2 * 75 = 150 ед.).
 	attacker.Units = map[string]int{"biker": 2}
@@ -253,7 +254,7 @@ func TestPvPLootLimitedByCarryCapacityAndReported(t *testing.T) {
 		"food":     0,
 	}
 
-	id, err := e.SendMarchUnits("p1", attacker.ID, domain.MarchAttack, 3, 4, map[string]int{"biker": 2}, testT0)
+	id, err := e.SendMarchUnits("p1", attacker.ID, domain.MarchAttack, 13, 14, map[string]int{"biker": 2}, testT0)
 	if err != nil {
 		t.Fatalf("send pvp raid: %v", err)
 	}
@@ -293,17 +294,17 @@ func TestPvPLootLimitedByCarryCapacityAndReported(t *testing.T) {
 
 func TestReinforceSettlementAndRejectInvalidTargets(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	v1 := prepareWarSettlement(t, e, 0, 0, testT0)
-	v2 := newPlayerSettlement(t, e, "p2", 3, 4, testT0)
-	placeCamp(t, e, 6, 8, 1)
+	v1 := prepareWarSettlement(t, e, 10, 10, testT0)
+	v2 := newPlayerSettlement(t, e, "p2", 13, 14, testT0)
+	placeCamp(t, e, 16, 18, 1)
 
-	if _, err := e.SendMarch("p1", v1.ID, domain.MarchReinforce, 6, 8, 2, testT0); err == nil {
+	if _, err := e.SendMarch("p1", v1.ID, domain.MarchReinforce, 16, 18, 2, testT0); err == nil {
 		t.Fatal("reinforcing a marauder camp must fail")
 	}
-	if _, err := e.SendMarch("p1", v1.ID, domain.MarchReinforce, 0, 0, 2, testT0); err == nil {
+	if _, err := e.SendMarch("p1", v1.ID, domain.MarchReinforce, 10, 10, 2, testT0); err == nil {
 		t.Fatal("reinforcing own settlement must fail")
 	}
-	id, err := e.SendMarch("p1", v1.ID, domain.MarchReinforce, 3, 4, 5, testT0)
+	id, err := e.SendMarch("p1", v1.ID, domain.MarchReinforce, 13, 14, 5, testT0)
 	if err != nil {
 		t.Fatalf("send reinforce: %v", err)
 	}
@@ -332,10 +333,10 @@ func TestReinforceSettlementAndRejectInvalidTargets(t *testing.T) {
 
 func TestBattleWithReinforcementsAndLossDistribution(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	host := newPlayerSettlement(t, e, "p1", 0, 0, testT0)
-	ally1 := newPlayerSettlement(t, e, "p2", 3, 0, testT0)
-	ally2 := newPlayerSettlement(t, e, "p3", 0, 3, testT0)
-	attacker := newPlayerSettlement(t, e, "p4", 6, 8, testT0)
+	host := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	ally1 := newPlayerSettlement(t, e, "p2", 13, 10, testT0)
+	ally2 := newPlayerSettlement(t, e, "p3", 10, 13, testT0)
+	attacker := newPlayerSettlement(t, e, "p4", 16, 18, testT0)
 	attacker.Units = map[string]int{"militia": 20}
 	attacker.ResourcesMilli["food"] = 1_000_000
 
@@ -344,7 +345,7 @@ func TestBattleWithReinforcementsAndLossDistribution(t *testing.T) {
 		ally1.ID: {"militia": 4},
 		ally2.ID: {"militia": 2},
 	}
-	id, err := e.SendMarch("p4", attacker.ID, domain.MarchAttack, 0, 0, 6, testT0)
+	id, err := e.SendMarch("p4", attacker.ID, domain.MarchAttack, 10, 10, 6, testT0)
 	if err != nil {
 		t.Fatalf("send attack: %v", err)
 	}
@@ -370,7 +371,7 @@ func TestBattleWithReinforcementsAndLossDistribution(t *testing.T) {
 
 	attacker.Units = map[string]int{"militia": 20}
 	attacker.ResourcesMilli["food"] = 1_000_000
-	id2, err := e.SendMarch("p4", attacker.ID, domain.MarchAttack, 0, 0, 20, arrive)
+	id2, err := e.SendMarch("p4", attacker.ID, domain.MarchAttack, 10, 10, 20, arrive)
 	if err != nil {
 		t.Fatalf("send second attack: %v", err)
 	}
@@ -388,8 +389,8 @@ func TestBattleWithReinforcementsAndLossDistribution(t *testing.T) {
 
 func TestRecallReinforcementByOwnerAndHost(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	v1 := newPlayerSettlement(t, e, "p1", 0, 0, testT0)
-	v2 := newPlayerSettlement(t, e, "p2", 3, 4, testT0)
+	v1 := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	v2 := newPlayerSettlement(t, e, "p2", 13, 14, testT0)
 	v2.Reinforcements = map[string]map[string]int{v1.ID: {"militia": 10}}
 
 	if _, err := e.RecallReinforcement("p3", v2.ID, v1.ID, 5, testT0); err == nil {
@@ -418,16 +419,16 @@ func TestRecallReinforcementByOwnerAndHost(t *testing.T) {
 
 func TestApplyCommandMarches(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	v1 := prepareWarSettlement(t, e, 0, 0, testT0)
+	v1 := prepareWarSettlement(t, e, 10, 10, testT0)
 	v1.Units["biker"] = 2
-	v2 := newPlayerSettlement(t, e, "p2", 3, 4, testT0)
-	placeCamp(t, e, 6, 8, 1)
+	v2 := newPlayerSettlement(t, e, "p2", 13, 14, testT0)
+	placeCamp(t, e, 16, 18, 1)
 
 	if err := e.ApplyCommand("p1", "send_march", map[string]any{
 		"settlementId": v1.ID,
 		"type":         "attack",
-		"toX":          6.0,
-		"toY":          8.0,
+		"toX":          16.0,
+		"toY":          18.0,
 		"unit":         "unknown",
 		"count":        2.0,
 	}, testT0); err == nil {
@@ -436,8 +437,8 @@ func TestApplyCommandMarches(t *testing.T) {
 	if err := e.ApplyCommand("p1", "send_march", map[string]any{
 		"settlementId": v1.ID,
 		"type":         "attack",
-		"toX":          6.0,
-		"toY":          8.0,
+		"toX":          16.0,
+		"toY":          18.0,
 		"unit":         "biker",
 		"count":        1.0,
 	}, testT0); err != nil {
@@ -455,8 +456,8 @@ func TestApplyCommandMarches(t *testing.T) {
 	if err := e.ApplyCommand("p1", "send_march", map[string]any{
 		"settlementId": v1.ID,
 		"type":         "reinforce",
-		"toX":          3.0,
-		"toY":          4.0,
+		"toX":          13.0,
+		"toY":          14.0,
 		"count":        4.0,
 	}, testT0+20); err != nil {
 		t.Fatalf("send_march reinforce: %v", err)
@@ -491,11 +492,11 @@ func TestApplyCommandMarches(t *testing.T) {
 
 func TestBattleReportsCamp(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	v := prepareWarSettlement(t, e, 0, 0, testT0)
-	c := placeCamp(t, e, 3, 4, 2)
+	v := prepareWarSettlement(t, e, 10, 10, testT0)
+	c := placeCamp(t, e, 13, 14, 2)
 	c.StockMilli = map[string]int64{"concrete": 150_000, "metal": 100_000}
 
-	id1, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 3, 4, 10, testT0)
+	id1, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 13, 14, 10, testT0)
 	if err != nil {
 		t.Fatalf("send win attack: %v", err)
 	}
@@ -522,7 +523,7 @@ func TestBattleReportsCamp(t *testing.T) {
 
 	c.Infantry = 20
 	c.StockMilli = map[string]int64{"concrete": 200_000}
-	id2, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 3, 4, 1, arrive1+1)
+	id2, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 13, 14, 1, arrive1+1)
 	if err != nil {
 		t.Fatalf("send lose attack: %v", err)
 	}
@@ -548,15 +549,15 @@ func TestBattleReportsCamp(t *testing.T) {
 
 func TestBattleReportsPvPAndReinforcements(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	host := newPlayerSettlement(t, e, "p1", 0, 0, testT0)
-	ally := newPlayerSettlement(t, e, "p2", 3, 0, testT0)
-	attacker := newPlayerSettlement(t, e, "p3", 6, 8, testT0)
+	host := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	ally := newPlayerSettlement(t, e, "p2", 13, 10, testT0)
+	attacker := newPlayerSettlement(t, e, "p3", 16, 18, testT0)
 	attacker.Units = map[string]int{"militia": 10}
 	attacker.ResourcesMilli["food"] = 1_000_000
 	host.Units = map[string]int{"militia": 6}
 	host.Reinforcements = map[string]map[string]int{ally.ID: {"militia": 6}}
 
-	id, err := e.SendMarch("p3", attacker.ID, domain.MarchAttack, 0, 0, 6, testT0)
+	id, err := e.SendMarch("p3", attacker.ID, domain.MarchAttack, 10, 10, 6, testT0)
 	if err != nil {
 		t.Fatalf("send pvp attack: %v", err)
 	}
@@ -588,9 +589,9 @@ func TestBattleReportsPvPAndReinforcements(t *testing.T) {
 
 func TestBattleReportsMarauderAttack(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	host := newPlayerSettlement(t, e, "p1", 0, 0, testT0)
-	ally := newPlayerSettlement(t, e, "p2", 3, 0, testT0)
-	c := placeCamp(t, e, 5, 5, 8)
+	host := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	ally := newPlayerSettlement(t, e, "p2", 13, 10, testT0)
+	c := placeCamp(t, e, 15, 15, 8)
 	host.Units = map[string]int{"militia": 10}
 	host.Reinforcements = map[string]map[string]int{ally.ID: {"militia": 5}}
 
@@ -622,7 +623,7 @@ func TestBattleReportsMarauderAttack(t *testing.T) {
 
 func TestBattleReportsLimit(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	newPlayerSettlement(t, e, "p1", 0, 0, testT0)
+	newPlayerSettlement(t, e, "p1", 10, 10, testT0)
 	total := MaxBattleReportsPerPlayer + 5
 	for i := 0; i < total; i++ {
 		e.addBattleReport("p1", &domain.BattleReport{
@@ -646,25 +647,25 @@ func TestBattleReportsLimit(t *testing.T) {
 
 func TestSendMarchForbidsNPCReinforce(t *testing.T) {
 	e := newTestEngine(t, testT0)
-	v := prepareWarSettlement(t, e, 0, 0, testT0)
-	placeCamp(t, e, 3, 4, 2)
+	v := prepareWarSettlement(t, e, 10, 10, testT0)
+	placeCamp(t, e, 13, 14, 2)
 
-	if _, err := e.SendMarch("p1", v.ID, domain.MarchReinforce, 3, 4, 1, testT0); err == nil {
+	if _, err := e.SendMarch("p1", v.ID, domain.MarchReinforce, 13, 14, 1, testT0); err == nil {
 		t.Fatal("reinforcing a marauder camp must fail")
 	}
 
 	npc := &domain.Settlement{
 		ID:              "npc1",
 		PlayerID:        "",
-		X:               5,
-		Y:               0,
+		X:               15,
+		Y:               10,
 		Buildings:       map[string]int{"hq": 1},
 		ResourcesMilli:  map[string]int64{},
 		LastSettledUnix: testT0,
 	}
 	e.World.Settlements[npc.ID] = npc
-	e.World.CellAt(5, 0).SettlementID = npc.ID
-	if _, err := e.SendMarch("p1", v.ID, domain.MarchReinforce, 5, 0, 1, testT0); err == nil {
+	e.World.CellAt(15, 10).SettlementID = npc.ID
+	if _, err := e.SendMarch("p1", v.ID, domain.MarchReinforce, 15, 10, 1, testT0); err == nil {
 		t.Fatal("reinforcing an NPC settlement must fail")
 	}
 }

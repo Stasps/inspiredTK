@@ -32,8 +32,64 @@ func NewWorld(cfg *config.Config, now int64) *domain.World {
 			w.Cells = append(w.Cells, &domain.Cell{X: x, Y: y})
 		}
 	}
+	placeRadarBases(cfg, w)
+	assignFieldLayouts(cfg, w)
 	spawnCamps(cfg, w, now)
 	return w
+}
+
+// placeRadarBases отмечает 5 площадок Satellite Station (Radar Base) и
+// незаселяемые квадраты wasteland вокруг каждой из них.
+func placeRadarBases(cfg *config.Config, w *domain.World) {
+	for _, rb := range cfg.World.RadarBases {
+		center := w.CellAt(rb.X, rb.Y)
+		if center != nil {
+			center.Type = domain.CellRadarBase
+			center.RadarID = rb.ID
+			center.Layout = ""
+		}
+		r := rb.UninhabitableRadius
+		for dy := -r; dy <= r; dy++ {
+			for dx := -r; dx <= r; dx++ {
+				if dx == 0 && dy == 0 {
+					continue
+				}
+				c := w.CellAt(rb.X+dx, rb.Y+dy)
+				if c == nil || c.Type == domain.CellRadarBase {
+					continue
+				}
+				c.Type = domain.CellWasteland
+				c.Layout = ""
+			}
+		}
+	}
+}
+
+// assignFieldLayouts помечает все остальные клетки как settleable и назначает
+// им раскладку 18 ресурсных полей по весам из world.json.
+func assignFieldLayouts(cfg *config.Config, w *domain.World) {
+	var totalWeight int64
+	for _, l := range cfg.World.FieldLayouts {
+		totalWeight += l.Weight
+	}
+	pickLayout := func() string {
+		roll := w.NextRandom(totalWeight)
+		var acc int64
+		for _, l := range cfg.World.FieldLayouts {
+			acc += l.Weight
+			if roll < acc {
+				return l.ID
+			}
+		}
+		return cfg.World.FieldLayouts[len(cfg.World.FieldLayouts)-1].ID
+	}
+	for _, c := range w.Cells {
+		if c.Type != "" {
+			continue
+		}
+		c.Type = domain.CellSettleable
+		c.Layout = pickLayout()
+	}
 }
 
 func spawnCamps(cfg *config.Config, w *domain.World, now int64) {
@@ -70,7 +126,7 @@ func findFreeCell(w *domain.World) *domain.Cell {
 		x := int(w.NextRandom(int64(w.MapSize))) - half
 		y := int(w.NextRandom(int64(w.MapSize))) - half
 		cell := w.CellAt(x, y)
-		if cell.CampID == "" && cell.SettlementID == "" {
+		if cell != nil && cell.Type == domain.CellSettleable && cell.CampID == "" && cell.SettlementID == "" {
 			return cell
 		}
 	}

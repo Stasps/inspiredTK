@@ -34,11 +34,36 @@ func newPlayerSettlement(t *testing.T, e *Engine, playerID string, x, y int, now
 	return e.World.Settlements[p.SettlementIDs[0]]
 }
 
+// setTestFieldLevel находит первый слот поля указанного типа и задаёт уровень.
+func setTestFieldLevel(t *testing.T, v *domain.Settlement, buildingKey string, level int) int {
+	t.Helper()
+	for i := range v.Fields {
+		if v.Fields[i].BuildingKey == buildingKey {
+			v.Fields[i].Level = level
+			return i
+		}
+	}
+	t.Fatalf("field %q not found in settlement %s (layout %s)", buildingKey, v.ID, v.Layout)
+	return -1
+}
+
+func firstFieldIndex(t *testing.T, v *domain.Settlement, buildingKey string) int {
+	t.Helper()
+	for i := range v.Fields {
+		if v.Fields[i].BuildingKey == buildingKey {
+			return i
+		}
+	}
+	t.Fatalf("field %q not found in settlement %s (layout %s)", buildingKey, v.ID, v.Layout)
+	return -1
+}
+
 func TestProductionAccruesByElapsedTime(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err != nil {
-		t.Fatalf("start construction: %v", err)
+	idx := firstFieldIndex(t, v, "rubble_crusher")
+	if err := e.StartFieldConstruction("p1", v.ID, idx, testT0); err != nil {
+		t.Fatalf("start field construction: %v", err)
 	}
 	if err := e.InstantComplete("p1", v.ID, testT0); err != nil {
 		t.Fatalf("instant complete: %v", err)
@@ -58,7 +83,8 @@ func TestProductionAccruesByElapsedTime(t *testing.T) {
 func TestProductionCappedAtStorage(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	v.Buildings = map[string]int{"hq": 1, "greenhouse": 5}
+	v.Buildings = map[string]int{"hq": 1}
+	setTestFieldLevel(t, v, "greenhouse", 5)
 	// Почти полный продовольственный склад (базовая вместимость 1000 ед.):
 	// свободно ровно 3 единицы.
 	for resID := range v.ResourcesMilli {
@@ -74,12 +100,10 @@ func TestProductionCappedAtStorage(t *testing.T) {
 func TestPerResourceStoragePreventsSoftlock(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	v.Buildings = map[string]int{
-		"hq":               1,
-		"rubble_crusher":   1,
-		"plastic_recycler": 1,
-		"scrapyard":        1,
-	}
+	v.Buildings = map[string]int{"hq": 1}
+	setTestFieldLevel(t, v, "rubble_crusher", 1)
+	setTestFieldLevel(t, v, "plastic_recycler", 1)
+	setTestFieldLevel(t, v, "scrapyard", 1)
 	// Пластик и металл заполнены под завязку, но бетон на нуле:
 	// бетон обязан продолжать накапливаться независимо от них.
 	v.ResourcesMilli = map[string]int64{
@@ -115,16 +139,16 @@ func TestBonusPlantsBoostProduction(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
 	v.Buildings = map[string]int{
-		"hq":               5,
-		"rubble_crusher":   5,  // 80/ч
-		"concrete_plant":   5,  // +25% -> 100/ч
-		"plastic_recycler": 5,  // 80/ч
-		"polymer_plant":    2,  // +10% -> 88/ч
-		"scrapyard":        5,  // 80/ч
-		"foundry":          1,  // +5% -> 84/ч
-		"greenhouse":       5,  // 96/ч
-		"central_kitchen":  10, // +50% -> 144/ч
+		"hq":              5,
+		"concrete_plant":  5,  // +25% -> 100/ч
+		"polymer_plant":   2,  // +10% -> 88/ч
+		"foundry":         1,  // +5% -> 84/ч
+		"central_kitchen": 10, // +50% -> 144/ч
 	}
+	setTestFieldLevel(t, v, "rubble_crusher", 5)   // 80/ч
+	setTestFieldLevel(t, v, "plastic_recycler", 5) // 80/ч
+	setTestFieldLevel(t, v, "scrapyard", 5)        // 80/ч
+	setTestFieldLevel(t, v, "greenhouse", 5)       // 96/ч
 	rates := e.productionRate(v)
 	if rates["concrete"] != 100 || rates["plastic"] != 88 || rates["metal"] != 84 || rates["food"] != 144 {
 		t.Fatalf("unexpected boosted rates: %+v", rates)
@@ -149,7 +173,9 @@ func TestBaseProduction(t *testing.T) {
 func TestSettleIdempotent(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	v.Buildings = map[string]int{"hq": 1, "rubble_crusher": 2, "greenhouse": 1}
+	v.Buildings = map[string]int{"hq": 1}
+	setTestFieldLevel(t, v, "rubble_crusher", 2)
+	setTestFieldLevel(t, v, "greenhouse", 1)
 	e.settle(v, testT0+7200)
 	snapshot := make(map[string]int64, len(v.ResourcesMilli))
 	for k, val := range v.ResourcesMilli {
@@ -167,13 +193,13 @@ func TestSpendAtomicOnInsufficientFunds(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
 	v.Buildings = map[string]int{"hq": 1, "barracks": 1}
-	// Ровно на одного ополченца: 100 бетона + 50 металла.
-	v.ResourcesMilli = map[string]int64{"concrete": 100_000, "plastic": 0, "metal": 50_000, "food": 0}
+	// Ровно на одного ополченца: 85 бетона, 65 пластика, 30 металла.
+	v.ResourcesMilli = map[string]int64{"concrete": 85_000, "plastic": 65_000, "metal": 30_000, "food": 0}
 
 	if err := e.StartTraining("p1", v.ID, 1, testT0); err != nil {
 		t.Fatalf("first training must succeed: %v", err)
 	}
-	if v.ResourcesMilli["concrete"] != 0 || v.ResourcesMilli["metal"] != 0 {
+	if v.ResourcesMilli["concrete"] != 0 || v.ResourcesMilli["plastic"] != 0 || v.ResourcesMilli["metal"] != 0 {
 		t.Fatalf("resources after training: %v", v.ResourcesMilli)
 	}
 	before := map[string]int64{}
@@ -244,13 +270,11 @@ func TestTrainingMultipleUnitTypesWithoutSlotCap(t *testing.T) {
 func TestUpkeepAndHungerMechanics(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	v.Buildings = map[string]int{
-		"hq":               1,
-		"rubble_crusher":   2, // 20/ч
-		"plastic_recycler": 2, // 20/ч
-		"scrapyard":        2, // 20/ч
-		"greenhouse":       1, // 12/ч
-	}
+	v.Buildings = map[string]int{"hq": 1}
+	setTestFieldLevel(t, v, "rubble_crusher", 2)   // 20/ч
+	setTestFieldLevel(t, v, "plastic_recycler", 2) // 20/ч
+	setTestFieldLevel(t, v, "scrapyard", 2)        // 20/ч
+	setTestFieldLevel(t, v, "greenhouse", 1)       // 12/ч
 	// 20 ополченцев (20 еды/ч) + подкрепление 2 байкера (4 еды/ч) = 24 еды/ч.
 	// Чистый баланс еды = 12 - 24 = -12/ч.
 	v.Units = map[string]int{"militia": 20}
@@ -307,7 +331,7 @@ func TestUpkeepAndHungerMechanics(t *testing.T) {
 
 	// Добавляем еду и убираем минус -> на следующей плановой проверке голод снимается.
 	v.ResourcesMilli["food"] = 500_000
-	v.Buildings["greenhouse"] = 5 // 96/ч
+	setTestFieldLevel(t, v, "greenhouse", 5) // 96/ч
 	e.Advance(testT0 + 3*HungerIntervalSeconds)
 	if v.HungryUntilUnix != 0 {
 		t.Fatalf("hunger must clear once food is positive: got %d", v.HungryUntilUnix)
@@ -329,19 +353,42 @@ func TestBarricadeBoostsDefense(t *testing.T) {
 func TestConstructionPaysOnlyOnce(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err != nil {
-		t.Fatalf("start construction: %v", err)
+	idx := firstFieldIndex(t, v, "rubble_crusher")
+	if err := e.StartFieldConstruction("p1", v.ID, idx, testT0); err != nil {
+		t.Fatalf("start field construction: %v", err)
 	}
 	concreteAfterPay := v.ResourcesMilli["concrete"]
-	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err == nil {
+	if err := e.StartFieldConstruction("p1", v.ID, idx, testT0); err == nil {
 		t.Fatalf("busy queue must reject second construction")
+	}
+	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err == nil {
+		t.Fatalf("upgrade_building must reject resource field")
 	}
 	if v.ResourcesMilli["concrete"] != concreteAfterPay {
 		t.Fatalf("rejected construction charged resources")
 	}
 	e.Advance(v.BuildJob.FinishUnix)
-	if v.Buildings["rubble_crusher"] != 1 || v.BuildJob != nil {
+	if v.Fields[idx].Level != 1 || v.BuildJob != nil {
 		t.Fatalf("construction did not finish: %+v", v.BuildJob)
+	}
+}
+
+func TestPlantRequirementChecksFieldLevel(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	v.Buildings = map[string]int{"hq": 5}
+	v.ResourcesMilli = map[string]int64{
+		"concrete": 10_000_000,
+		"plastic":  10_000_000,
+		"metal":    10_000_000,
+		"food":     10_000_000,
+	}
+	if err := e.StartConstruction("p1", v.ID, "concrete_plant", testT0); err == nil {
+		t.Fatal("concrete_plant must require rubble_crusher field level 5")
+	}
+	setTestFieldLevel(t, v, "rubble_crusher", 5)
+	if err := e.StartConstruction("p1", v.ID, "concrete_plant", testT0); err != nil {
+		t.Fatalf("concrete_plant should unlock with field level 5: %v", err)
 	}
 }
 

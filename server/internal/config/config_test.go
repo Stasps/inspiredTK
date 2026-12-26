@@ -20,7 +20,11 @@ func validConfig() *Config {
 				},
 			},
 			{
-				ID: "rubble_crusher", MaxLevel: 1, ProductionResource: "concrete",
+				ID: "rubble_crusher", MaxLevel: 1, IsField: true, ProductionResource: "concrete",
+				Levels: []LevelConfig{{Level: 1, Cost: map[string]int64{"concrete": 10}, BuildSeconds: 10, ProductionPerHour: 5}},
+			},
+			{
+				ID: "greenhouse", MaxLevel: 1, IsField: true, ProductionResource: "food",
 				Levels: []LevelConfig{{Level: 1, Cost: map[string]int64{"concrete": 10}, BuildSeconds: 10, ProductionPerHour: 5}},
 			},
 			{
@@ -62,6 +66,15 @@ func validConfig() *Config {
 			StorageCapacityNonFood:      1000,
 			WindowHours:                 3,
 			WindowsPerPlayer:            2,
+			StarterLayout:               "layout_9_9",
+			SpawnRingWidth:              3,
+			MinSpawnSpacing:             3,
+			RadarBases: []RadarBaseConfig{
+				{ID: "radar_center", X: 0, Y: 0, DeadZoneRadius: 10, UninhabitableRadius: 3},
+			},
+			FieldLayouts: []FieldLayoutConfig{
+				{ID: "layout_9_9", Weight: 1, Fields: map[string]int{"rubble_crusher": 9, "greenhouse": 9}},
+			},
 		},
 	}
 }
@@ -206,5 +219,37 @@ func TestValidateWindowLimits(t *testing.T) {
 	err := cfg.Validate()
 	if err == nil || !strings.Contains(err.Error(), "windows") {
 		t.Fatalf("want window limit error, got %v", err)
+	}
+}
+
+func TestValidateFieldBuildingsAndLayouts(t *testing.T) {
+	cfg := validConfig()
+	cfg.World.FieldLayouts[0].Fields["rubble_crusher"] = 8
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "want 18") {
+		t.Fatalf("want field sum error, got %v", err)
+	}
+
+	cfg = validConfig()
+	cfg.World.FieldLayouts[0].ID = "layout_wrong"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "does not match counts") {
+		t.Fatalf("want layout id mismatch error, got %v", err)
+	}
+
+	cfg = validConfig()
+	cfg.World.StarterLayout = "layout_missing"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "starterLayout") {
+		t.Fatalf("want starterLayout error, got %v", err)
+	}
+
+	cfg = validConfig()
+	cfg.World.RadarBases[0].X = 999
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "outside map") {
+		t.Fatalf("want radar outside map error, got %v", err)
+	}
+
+	cfg = validConfig()
+	cfg.Buildings.Buildings[1].IsField = false
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "exactly one field building") {
+		t.Fatalf("want missing field building error, got %v", err)
 	}
 }

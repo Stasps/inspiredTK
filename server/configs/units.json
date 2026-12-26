@@ -9,7 +9,7 @@
       "speedCellsPerHour": 6,
       "carryCapacity": 50,
       "upkeep": 1,
-      "cost": { "concrete": 100, "metal": 50 },
+      "cost": { "concrete": 85, "plastic": 65, "metal": 30 },
       "trainSeconds": 30,
       "trainBuilding": "barracks",
       "requiredLevel": 1
@@ -74,7 +74,7 @@
       "speedCellsPerHour": 4,
       "carryCapacity": 0,
       "upkeep": 3,
-      "cost": { "concrete": 750, "plastic": 370, "metal": 220 },
+      "cost": { "concrete": 650, "plastic": 555, "metal": 330 },
       "trainSeconds": 120,
       "trainBuilding": "workshop",
       "requiredLevel": 1

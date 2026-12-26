@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.3.1] - 2026-12-27
+**Добавлено**:
+- 5 площадок `Radar Base` (`radar_center` в `(0, 0)` и 4 диагональные `(+-35, +-35)`) с незаселяемым квадратом `wasteland` радиуса 3 (`7x7`) вокруг каждой базы; новый тип клетки `wasteland` добавлен в `documentation/entity-ids.md`
+- 18 ресурсных полей в каждой заселяемой клетке карты (`settleable`): 12 классических раскладок Travian Kingdoms с весами (`layout_4_4_4_6`, варианты `*-6`, `*-7`, `layout_3_3_3_9`, `layout_1_1_1_15`) и команда `upgrade_field` (`settlementId`, `fieldIndex`)
+- спиральный спавн новых игроков от `(0, 0)` с чередованием 8 секторов кольца, пропуском круглых мёртвых зон вокруг 5 `Radar Base` (радиус 10 в центре, радиус 7 по диагоналям), минимальной дистанцией между стартовыми поселениями и выбором клеток со стартовой раскладкой `layout_4_4_4_6`
+- раздача статики `client/` с самого Go-сервера по `http://localhost:8080/` (флаг `-client`, автопоиск каталога, заголовок `Cache-Control: no-cache`)
+- в `client/index.html`: отдельная вкладка «Ресурсы» с 18 слотами полей (уровень, добыча, цена, кнопка улучшения), отдельная вкладка «Обучение» с кнопками «Обучить» и «Макс», чистый блок «Войска в поселении» на вкладке «Поселение», форма отправки состава армии в марш в стиле Travian (сетка по всем 7 юнитам с подстановкой всех доступных одним кликом и сводкой отряда), а также отображение `Radar Base`, зоны `wasteland` и раскладок клеток на карте
+
+**Изменено**:
+- стоимость ресурсных полей, базовых зданий (`hq`, `warehouse`, `food_store`, `barracks`, `barricade`, `trading_post`) и юнитов (`militia`, `truck`) выровнена по пропорциям Travian Kingdoms для устранения перекоса в дефицит бетона (быстрые тестовые таймеры сохранены)
+- версия формата снапшота поднята с `2` до `3` (синхронизирована в `documentation/save-structure.md`)
+- в `client/index.html` адрес WebSocket вычисляется от `location.host` при открытии через HTTP/HTTPS (с фолбэком `ws://localhost:8080/ws` для локального файла)
+- в `README.md` описан вход через `http://localhost:8080/?player=alice` и сохранена полная ссылка `S:/Code/inspiredTK/client/index.html?player=alice` для локального режима
+
+**Технические детали**:
+- `config`: добавлены `FieldsPerSettlement`, `BuildingConfig.IsField`, `RadarBaseConfig`, `FieldLayoutConfig`, `WorldFile.RadarBases`, `StarterLayout`, `SpawnRingWidth`, `MinSpawnSpacing`, `FieldLayouts`, индекс `LayoutByID`, `FieldBuildingByResource`, метод `ExpandLayout` и валидация ресурсных полей, баз и раскладок
+- `domain`: `SnapshotVersion = 3`, константы типов клеток `CellSettleable`, `CellRadarBase`, `CellWasteland`, поля `Cell.Type`, `Cell.Layout`, `Cell.RadarID`, `ResourceField`, `BuildJob.FieldIndex` (без `omitempty`), `Settlement.Layout`, `Settlement.Fields` (с глубоким копированием в `Clone()`), `World.SpawnSector`
+- `sim`: добавлены `placeRadarBases`, `assignFieldLayouts`, целочисленные `intSqrt` и `cellOctant`, спиральный `SpawnPlayer`, `effectiveBuildingLevel`, `StartFieldConstruction` / `UpgradeField`, `FieldInfo`, `AvailableFields`, обработка `upgrade_field` в `ApplyCommand`; обновлены `CreatePlayer`, `productionRateAt`, `AvailableBuildings`, `GetMapArea`, `finishBuildJob` и `findFreeCell`
+- `cmd/server`: добавлены `resolveClientDir` и `newHTTPMux` (`/ws` и `/` с `Cache-Control: no-cache`)
+- обновлены тесты снапшотов, производства, маршей, планировщика и реплея; добавлены тесты валидации конфигов, генерации `Radar Base` / `wasteland` / раскладок, спирального спавна с чередованием секторов, проверки требований заводов от уровня полей, реплея `TestJournalReplayV031FieldsAndSpiral` и раздачи клиента с `/ws` (`TestHTTPMuxServesClientAndWebSocket`)
+
 ## [0.3.0] - 2026-12-26
 **Добавлено**:
 - раздельный лимит склада на каждый ресурс (`concrete`, `plastic`, `metal`, `food`) с ростом вместимости от уровней `warehouse` и `food_store` (исправлен софтлок общего склада)

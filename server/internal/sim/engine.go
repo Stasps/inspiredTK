@@ -185,8 +185,19 @@ func (e *Engine) CreatePlayer(id, name string, x, y, window1, window2 int, now i
 	if cell == nil {
 		return fmt.Errorf("player %q: cell (%d,%d) is outside the map", id, x, y)
 	}
+	if cell.Type != domain.CellSettleable {
+		return fmt.Errorf("player %q: cell (%d,%d) is not settleable", id, x, y)
+	}
 	if cell.SettlementID != "" || cell.CampID != "" {
 		return fmt.Errorf("player %q: cell (%d,%d) is occupied", id, x, y)
+	}
+	expanded := e.Cfg.ExpandLayout(cell.Layout)
+	if len(expanded) == 0 {
+		return fmt.Errorf("player %q: cell (%d,%d) has invalid layout %q", id, x, y, cell.Layout)
+	}
+	fields := make([]domain.ResourceField, len(expanded))
+	for i, bID := range expanded {
+		fields[i] = domain.ResourceField{BuildingKey: bID, Level: 0}
 	}
 	resources := make(map[string]int64, len(e.Cfg.Resources.Resources))
 	for _, rc := range e.Cfg.Resources.Resources {
@@ -199,6 +210,8 @@ func (e *Engine) CreatePlayer(id, name string, x, y, window1, window2 int, now i
 		Name:            DefaultSettlementName(name, id),
 		X:               x,
 		Y:               y,
+		Layout:          cell.Layout,
+		Fields:          fields,
 		Buildings:       map[string]int{"hq": 1},
 		ResourcesMilli:  resources,
 		LastSettledUnix: now,

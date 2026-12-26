@@ -118,14 +118,29 @@ func (e *Engine) productionRateAt(v *domain.Settlement, at int64) map[string]int
 	for _, rc := range e.Cfg.Resources.Resources {
 		rates[rc.ID] = max(e.Cfg.World.BaseProductionPerHour, 0)
 	}
+	// Единственный источник правды по добыче ресурсных полей - срез v.Fields.
+	for _, f := range v.Fields {
+		if f.Level <= 0 {
+			continue
+		}
+		if resource, perHour := e.buildingProduction(f.BuildingKey, f.Level); resource != "" {
+			rates[resource] += perHour
+		}
+	}
 	for key, level := range v.Buildings {
 		if level <= 0 {
 			continue
 		}
-		if resource, perHour := e.buildingProduction(key, level); resource != "" {
-			rates[resource] += perHour
+		bc, ok := e.Cfg.BuildingByID[key]
+		if !ok {
+			continue
 		}
-		if bc, ok := e.Cfg.BuildingByID[key]; ok && bc.BonusResource != "" {
+		if !bc.IsField {
+			if resource, perHour := e.buildingProduction(key, level); resource != "" {
+				rates[resource] += perHour
+			}
+		}
+		if bc.BonusResource != "" {
 			bonus[bc.BonusResource] += bc.Levels[level-1].ProductionBonusPerMille
 		}
 	}

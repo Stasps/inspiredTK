@@ -11,7 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 )
+
+// FieldsPerSettlement - количество ресурсных полей в каждой заселяемой клетке.
+const FieldsPerSettlement = 18
 
 // ResourceConfig - конфиг одного ресурса.
 type ResourceConfig struct {
@@ -39,6 +44,7 @@ type LevelConfig struct {
 type BuildingConfig struct {
 	ID                 string         `json:"id"`
 	MaxLevel           int            `json:"maxLevel"`
+	IsField            bool           `json:"isField,omitempty"`
 	ProductionResource string         `json:"productionResource,omitempty"`
 	StorageCategory    string         `json:"storageCategory,omitempty"`
 	BonusResource      string         `json:"bonusResource,omitempty"`
@@ -90,28 +96,49 @@ type CombatFile struct {
 	ProvisionTiers                   []ProvisionTier `json:"provisionTiers"`
 }
 
+// RadarBaseConfig - конфиг площадки Satellite Station (Radar Base).
+type RadarBaseConfig struct {
+	ID                  string `json:"id"`
+	X                   int    `json:"x"`
+	Y                   int    `json:"y"`
+	DeadZoneRadius      int    `json:"deadZoneRadius"`
+	UninhabitableRadius int    `json:"uninhabitableRadius"`
+}
+
+// FieldLayoutConfig - конфиг раскладки 18 ресурсных полей клетки карты.
+type FieldLayoutConfig struct {
+	ID     string         `json:"id"`
+	Weight int64          `json:"weight"`
+	Fields map[string]int `json:"fields"`
+}
+
 // WorldFile - файл world.json.
 type WorldFile struct {
-	BalanceNote                 string           `json:"balanceNote"`
-	MapSize                     int              `json:"mapSize"`
-	Seed                        int64            `json:"seed"`
-	CampCountMin                int              `json:"campCountMin"`
-	CampCountMax                int              `json:"campCountMax"`
-	CampArmyMin                 int              `json:"campArmyMin"`
-	CampArmyMax                 int              `json:"campArmyMax"`
-	MarauderAttackIntervalHours int64            `json:"marauderAttackIntervalHours"`
-	SnapshotIntervalSeconds     int64            `json:"snapshotIntervalSeconds"`
-	SnapshotPath                string           `json:"snapshotPath"`
-	EventLogPath                string           `json:"eventLogPath"`
-	JournalPath                 string           `json:"journalPath"`
-	DebugMode                   bool             `json:"debugMode"`
-	BaseProductionPerHour       int64            `json:"baseProductionPerHour"`
-	StartResources              map[string]int64 `json:"startResources"`
-	StorageCapacityFood         int64            `json:"storageCapacityFood"`
-	StorageCapacityNonFood      int64            `json:"storageCapacityNonFood"`
-	CampRewardStock             map[string]int64 `json:"campRewardStock"`
-	WindowHours                 int64            `json:"windowHours"`
-	WindowsPerPlayer            int              `json:"windowsPerPlayer"`
+	BalanceNote                 string              `json:"balanceNote"`
+	MapSize                     int                 `json:"mapSize"`
+	Seed                        int64               `json:"seed"`
+	CampCountMin                int                 `json:"campCountMin"`
+	CampCountMax                int                 `json:"campCountMax"`
+	CampArmyMin                 int                 `json:"campArmyMin"`
+	CampArmyMax                 int                 `json:"campArmyMax"`
+	MarauderAttackIntervalHours int64               `json:"marauderAttackIntervalHours"`
+	SnapshotIntervalSeconds     int64               `json:"snapshotIntervalSeconds"`
+	SnapshotPath                string              `json:"snapshotPath"`
+	EventLogPath                string              `json:"eventLogPath"`
+	JournalPath                 string              `json:"journalPath"`
+	DebugMode                   bool                `json:"debugMode"`
+	BaseProductionPerHour       int64               `json:"baseProductionPerHour"`
+	StartResources              map[string]int64    `json:"startResources"`
+	StorageCapacityFood         int64               `json:"storageCapacityFood"`
+	StorageCapacityNonFood      int64               `json:"storageCapacityNonFood"`
+	CampRewardStock             map[string]int64    `json:"campRewardStock"`
+	WindowHours                 int64               `json:"windowHours"`
+	WindowsPerPlayer            int                 `json:"windowsPerPlayer"`
+	StarterLayout               string              `json:"starterLayout"`
+	SpawnRingWidth              int                 `json:"spawnRingWidth"`
+	MinSpawnSpacing             int                 `json:"minSpawnSpacing"`
+	RadarBases                  []RadarBaseConfig   `json:"radarBases"`
+	FieldLayouts                []FieldLayoutConfig `json:"fieldLayouts"`
 }
 
 // Config - все конфиги игры с индексами по ID.
@@ -122,14 +149,37 @@ type Config struct {
 	Combat    CombatFile
 	World     WorldFile
 
-	ResourceByID map[string]ResourceConfig
-	BuildingByID map[string]BuildingConfig
-	UnitByID     map[string]UnitConfig
+	ResourceByID            map[string]ResourceConfig
+	BuildingByID            map[string]BuildingConfig
+	UnitByID                map[string]UnitConfig
+	LayoutByID              map[string]FieldLayoutConfig
+	FieldBuildingByResource map[string]string
 
 	// Hash - отпечаток содержимого файлов конфигов (sha256). Пишется в
 	// снапшот: журнал команд повторяется только с теми конфигами, с которыми
 	// он записан.
 	Hash string
+}
+
+// ExpandLayout разворачивает раскладку layoutID в срез из 18 id ресурсных полей
+// в каноническом порядке Resources.Resources.
+func (c *Config) ExpandLayout(layoutID string) []string {
+	layout, ok := c.LayoutByID[layoutID]
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, FieldsPerSettlement)
+	for _, r := range c.Resources.Resources {
+		bID := c.FieldBuildingByResource[r.ID]
+		if bID == "" {
+			continue
+		}
+		count := layout.Fields[bID]
+		for i := 0; i < count; i++ {
+			out = append(out, bID)
+		}
+	}
+	return out
 }
 
 // Load читает все конфиги из каталога и валидирует их.
@@ -212,6 +262,16 @@ func (c *Config) buildIndexes() {
 	for _, u := range c.Units.Units {
 		c.UnitByID[u.ID] = u
 	}
+	c.LayoutByID = make(map[string]FieldLayoutConfig, len(c.World.FieldLayouts))
+	for _, l := range c.World.FieldLayouts {
+		c.LayoutByID[l.ID] = l
+	}
+	c.FieldBuildingByResource = make(map[string]string, len(c.Resources.Resources))
+	for _, b := range c.Buildings.Buildings {
+		if b.IsField && b.ProductionResource != "" {
+			c.FieldBuildingByResource[b.ProductionResource] = b.ID
+		}
+	}
 }
 
 func (c *Config) validateResources() error {
@@ -275,6 +335,14 @@ func (c *Config) validateBuildings() error {
 				return fmt.Errorf("buildings.json: building %q: unknown bonus resource %q", b.ID, b.BonusResource)
 			}
 		}
+		if b.IsField {
+			if b.ProductionResource == "" {
+				return fmt.Errorf("buildings.json: field building %q must set productionResource", b.ID)
+			}
+			if b.StorageCategory != "" || b.BonusResource != "" || b.IsWall {
+				return fmt.Errorf("buildings.json: field building %q cannot be storage, bonus or wall", b.ID)
+			}
+		}
 		var prevCap, prevBonus int64
 		for i, lvl := range b.Levels {
 			if lvl.Level != i+1 {
@@ -285,6 +353,9 @@ func (c *Config) validateBuildings() error {
 			}
 			if lvl.ProductionPerHour < 0 || lvl.ProductionBonusPerMille < 0 || lvl.BuildFactorPerMille < 0 || lvl.Capacity < 0 {
 				return fmt.Errorf("buildings.json: building %q level %d: numeric level fields must not be negative", b.ID, lvl.Level)
+			}
+			if b.IsField && lvl.ProductionPerHour <= 0 {
+				return fmt.Errorf("buildings.json: field building %q level %d: productionPerHour must be positive", b.ID, lvl.Level)
 			}
 			if b.StorageCategory != "" {
 				if lvl.Capacity <= 0 {
@@ -311,6 +382,21 @@ func (c *Config) validateBuildings() error {
 			if err := c.validateCost("buildings.json", b.ID, lvl.Cost); err != nil {
 				return err
 			}
+		}
+	}
+	// Проверяем, что для каждого ресурса существует ровно одно ресурсное поле.
+	fieldCount := make(map[string]int, len(c.Resources.Resources))
+	for _, b := range c.Buildings.Buildings {
+		if b.IsField {
+			fieldCount[b.ProductionResource]++
+			if fieldCount[b.ProductionResource] > 1 {
+				return fmt.Errorf("buildings.json: resource %q has multiple field buildings", b.ProductionResource)
+			}
+		}
+	}
+	for _, r := range c.Resources.Resources {
+		if fieldCount[r.ID] != 1 {
+			return fmt.Errorf("buildings.json: resource %q must have exactly one field building", r.ID)
 		}
 	}
 	return c.validateBuildingRequires()
@@ -513,6 +599,81 @@ func (c *Config) validateWorld() error {
 	}
 	if err := c.validateCost("world.json", "campRewardStock", w.CampRewardStock); err != nil {
 		return err
+	}
+	half := w.MapSize / 2
+	if len(w.RadarBases) == 0 {
+		return fmt.Errorf("world.json: radarBases must not be empty")
+	}
+	seenRadars := make(map[string]bool, len(w.RadarBases))
+	for _, rb := range w.RadarBases {
+		if rb.ID == "" {
+			return fmt.Errorf("world.json: radar base with empty id")
+		}
+		if seenRadars[rb.ID] {
+			return fmt.Errorf("world.json: duplicate radar base id %q", rb.ID)
+		}
+		seenRadars[rb.ID] = true
+		if rb.X < -half || rb.X > half || rb.Y < -half || rb.Y > half {
+			return fmt.Errorf("world.json: radar base %q at (%d,%d) is outside map [-%d, %d]", rb.ID, rb.X, rb.Y, half, half)
+		}
+		if rb.UninhabitableRadius < 0 {
+			return fmt.Errorf("world.json: radar base %q: uninhabitableRadius must not be negative", rb.ID)
+		}
+		if rb.DeadZoneRadius < rb.UninhabitableRadius {
+			return fmt.Errorf("world.json: radar base %q: deadZoneRadius %d must be >= uninhabitableRadius %d", rb.ID, rb.DeadZoneRadius, rb.UninhabitableRadius)
+		}
+	}
+	if w.SpawnRingWidth <= 0 {
+		return fmt.Errorf("world.json: spawnRingWidth must be positive")
+	}
+	if w.MinSpawnSpacing < 0 {
+		return fmt.Errorf("world.json: minSpawnSpacing must not be negative")
+	}
+	if len(w.FieldLayouts) == 0 {
+		return fmt.Errorf("world.json: fieldLayouts must not be empty")
+	}
+	seenLayouts := make(map[string]bool, len(w.FieldLayouts))
+	for _, l := range w.FieldLayouts {
+		if l.ID == "" {
+			return fmt.Errorf("world.json: field layout with empty id")
+		}
+		if seenLayouts[l.ID] {
+			return fmt.Errorf("world.json: duplicate field layout id %q", l.ID)
+		}
+		seenLayouts[l.ID] = true
+		if l.Weight <= 0 {
+			return fmt.Errorf("world.json: field layout %q: weight must be positive", l.ID)
+		}
+		sum := 0
+		for bID, cnt := range l.Fields {
+			bc, ok := c.BuildingByID[bID]
+			if !ok {
+				return fmt.Errorf("world.json: field layout %q references unknown building %q", l.ID, bID)
+			}
+			if !bc.IsField {
+				return fmt.Errorf("world.json: field layout %q references non-field building %q", l.ID, bID)
+			}
+			if cnt < 0 {
+				return fmt.Errorf("world.json: field layout %q: negative field count for %q", l.ID, bID)
+			}
+			sum += cnt
+		}
+		if sum != FieldsPerSettlement {
+			return fmt.Errorf("world.json: field layout %q has %d fields, want %d", l.ID, sum, FieldsPerSettlement)
+		}
+		parts := make([]string, 0, len(c.Resources.Resources)+1)
+		parts = append(parts, "layout")
+		for _, r := range c.Resources.Resources {
+			bID := c.FieldBuildingByResource[r.ID]
+			parts = append(parts, strconv.Itoa(l.Fields[bID]))
+		}
+		wantID := strings.Join(parts, "_")
+		if l.ID != wantID {
+			return fmt.Errorf("world.json: field layout id %q does not match counts %q", l.ID, wantID)
+		}
+	}
+	if !seenLayouts[w.StarterLayout] {
+		return fmt.Errorf("world.json: starterLayout %q not found in fieldLayouts", w.StarterLayout)
 	}
 	return nil
 }

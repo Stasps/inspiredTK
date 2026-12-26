@@ -24,10 +24,10 @@ func testWorld() *domain.World {
 		CreatedUnix: 1_700_000_000,
 		MapSize:     2,
 		Cells: []*domain.Cell{
-			{X: 0, Y: 0},
-			{X: 1, Y: 0},
-			{X: 0, Y: 1, SettlementID: "s1"},
-			{X: 1, Y: 1, CampID: "c1"},
+			{X: 0, Y: 0, Type: domain.CellRadarBase, RadarID: "radar_center"},
+			{X: 1, Y: 0, Type: domain.CellWasteland},
+			{X: 0, Y: 1, Type: domain.CellSettleable, Layout: "layout_4_4_4_6", SettlementID: "s1"},
+			{X: 1, Y: 1, Type: domain.CellSettleable, Layout: "layout_4_4_4_6", CampID: "c1"},
 		},
 		Players: map[string]*domain.Player{
 			"p1": {ID: "p1", Name: "P1", Windows: [2]int{10, 19}, SettlementIDs: []string{"s1"}},
@@ -35,10 +35,12 @@ func testWorld() *domain.World {
 		Settlements: map[string]*domain.Settlement{
 			"s1": {
 				ID: "s1", PlayerID: "p1", Name: "Settlement of P1", X: 0, Y: 1,
-				Buildings:           map[string]int{"hq": 1, "rubble_crusher": 2},
+				Layout:              "layout_4_4_4_6",
+				Fields:              []domain.ResourceField{{BuildingKey: "rubble_crusher", Level: 2}, {BuildingKey: "greenhouse", Level: 1}},
+				Buildings:           map[string]int{"hq": 1},
 				ResourcesMilli:      map[string]int64{"concrete": 510_000, "food": 999_999},
 				LastSettledUnix:     1_700_003_600,
-				BuildJob:            &domain.BuildJob{BuildingKey: "greenhouse", TargetLevel: 1, FinishUnix: 1_700_010_000, EventID: "e1"},
+				BuildJob:            &domain.BuildJob{BuildingKey: "greenhouse", FieldIndex: 1, TargetLevel: 2, FinishUnix: 1_700_010_000, EventID: "e1"},
 				TrainQueue:          []domain.TrainOrder{{UnitType: "militia", Count: 2}},
 				TrainNextFinishUnix: 1_700_004_000,
 				Units:               map[string]int{"militia": 5},

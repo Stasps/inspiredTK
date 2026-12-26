@@ -69,8 +69,10 @@ type SettlementState struct {
 	Name               string                   `json:"name"`
 	X                  int                      `json:"x"`
 	Y                  int                      `json:"y"`
+	Layout             string                   `json:"layout"`
 	Resources          map[string]ResourceState `json:"resources"`
 	Storage            map[string]StorageState  `json:"storage"`
+	Fields             []FieldInfo              `json:"fields"`
 	Buildings          []BuildingInfo           `json:"buildings"`
 	Units              map[string]int           `json:"units"`
 	AvailableUnits     []UnitInfo               `json:"availableUnits"`
@@ -197,6 +199,7 @@ func (e *Engine) GetSettlementState(settlementID string, now int64) (*Settlement
 		return nil, fmt.Errorf("unknown settlement %q", settlementID)
 	}
 	v := e.projectSettlement(live, now)
+	fields := e.AvailableFields(v)
 	buildings := e.AvailableBuildings(v)
 
 	rates := e.productionRateAt(v, now)
@@ -288,8 +291,10 @@ func (e *Engine) GetSettlementState(settlementID string, now int64) (*Settlement
 		Name:               e.settlementName(v),
 		X:                  v.X,
 		Y:                  v.Y,
+		Layout:             v.Layout,
 		Resources:          resources,
 		Storage:            storage,
+		Fields:             fields,
 		Buildings:          buildings,
 		Units:              units,
 		AvailableUnits:     e.availableCommonwealthUnits(),

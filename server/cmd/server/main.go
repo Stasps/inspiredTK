@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -27,10 +28,16 @@ import (
 // main is the entry point for the game server.
 func main() {
 	configsDir := flag.String("configs", "configs", "каталог с файлами конфигов")
+	clientDirFlag := flag.String("client", "", "каталог со статикой клиента (по умолчанию автопоиск ./client или ../client)")
 	replayNewConfig := flag.Bool("replay-new-config", false,
 		"повторить журнал команд, даже если конфиги изменились с последнего снапшота (мир может отличаться от того, что видели игроки)")
 	flag.Parse()
 	logger := log.New(os.Stdout, "inspiredtk ", log.LstdFlags)
+
+	clientDir, err := resolveClientDir(*clientDirFlag)
+	if err != nil {
+		logger.Fatalf("client dir: %v", err)
+	}
 
 	cfg, err := config.Load(*configsDir)
 	if err != nil {
@@ -110,14 +117,14 @@ func main() {
 			len(data)/1024, seq, time.Since(started).Round(time.Microsecond))
 	}
 
-	// Setup HTTP routes
-	http.HandleFunc("/ws", wsServer.HandleWebSocket)
+	// Setup HTTP routes: WebSocket и статика клиента на одном порту.
+	mux := newHTTPMux(wsServer, clientDir)
 
 	// Start HTTP server in goroutine
 	go func() {
-		logger.Printf("WebSocket server starting on :8080")
-		if err := http.ListenAndServe(":8080", nil); err != nil {
-			logger.Fatalf("WebSocket server failed: %v", err)
+		logger.Printf("HTTP/WebSocket server starting on http://localhost:8080 (client: %s)", clientDir)
+		if err := http.ListenAndServe(":8080", mux); err != nil {
+			logger.Fatalf("HTTP/WebSocket server failed: %v", err)
 		}
 	}()
 
@@ -364,6 +371,52 @@ func executeCommand(e *sim.Engine, journal *persistence.Journal, playerID string
 		return "", nil, fmt.Errorf("server storage error, command not executed: %w", err)
 	}
 	return transport.MessageTypeAck, nil, e.ApplyCommand(playerID, cmd.Name, cmd.Data, now)
+}
+
+// resolveClientDir находит каталог со статикой клиента (index.html).
+func resolveClientDir(explicit string) (string, error) {
+	hasIndex := func(dir string) bool {
+		info, err := os.Stat(filepath.Join(dir, "index.html"))
+		return err == nil && !info.IsDir()
+	}
+	if explicit != "" {
+		if !hasIndex(explicit) {
+			return "", fmt.Errorf("index.html not found in %q", explicit)
+		}
+		return explicit, nil
+	}
+	candidates := []string{"client", filepath.Join("..", "client")}
+	if exe, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exe)
+		candidates = append(candidates,
+			filepath.Join(exeDir, "..", "client"),
+			filepath.Join(exeDir, "..", "..", "client"),
+		)
+	}
+	for _, dir := range candidates {
+		if hasIndex(dir) {
+			if abs, err := filepath.Abs(dir); err == nil {
+				return abs, nil
+			}
+			return dir, nil
+		}
+	}
+	return "", errors.New("client directory with index.html not found (pass -client)")
+}
+
+// newHTTPMux собирает HTTP-маршрутизатор сервера: /ws для WebSocket и / для
+// раздачи статики клиента с заголовком Cache-Control: no-cache.
+func newHTTPMux(wsServer *transport.Server, clientDir string) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ws", wsServer.HandleWebSocket)
+	if clientDir != "" {
+		fs := http.FileServer(http.Dir(clientDir))
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-cache")
+			fs.ServeHTTP(w, r)
+		})
+	}
+	return mux
 }
 
 // mapArea разбирает data команды get_map {x1, y1, x2, y2}.
