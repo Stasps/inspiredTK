@@ -54,6 +54,7 @@ type UnitConfig struct {
 	Attack            int64            `json:"attack"`
 	Defense           int64            `json:"defense"`
 	SpeedCellsPerHour int64            `json:"speedCellsPerHour"`
+	CarryCapacity     int64            `json:"carryCapacity"`
 	Cost              map[string]int64 `json:"cost"`
 	TrainSeconds      int64            `json:"trainSeconds"`
 	Slots             int              `json:"slots"`
@@ -296,6 +297,9 @@ func (c *Config) validateUnits() error {
 		}
 		if u.SpeedCellsPerHour <= 0 || u.TrainSeconds <= 0 || u.Slots <= 0 {
 			return fmt.Errorf("units.json: unit %q: speed, trainSeconds and slots must be positive", u.ID)
+		}
+		if u.CarryCapacity < 0 {
+			return fmt.Errorf("units.json: unit %q: carryCapacity must not be negative", u.ID)
 		}
 		if err := c.validateCost("units.json", u.ID, u.Cost); err != nil {
 			return err

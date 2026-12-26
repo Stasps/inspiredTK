@@ -35,17 +35,29 @@ type TrainingState struct {
 	UnitSeconds    int64 `json:"unitSeconds"`
 }
 
+// ReinforcementInfo - сводка по подкреплению: в своём поселении (откуда
+// пришло) или в чужом (где стоит).
+type ReinforcementInfo struct {
+	SettlementID string `json:"settlementId"`
+	PlayerID     string `json:"playerId"`
+	X            int    `json:"x"`
+	Y            int    `json:"y"`
+	Infantry     int    `json:"infantry"`
+}
+
 // SettlementState - снимок своего поселения игрока.
 type SettlementState struct {
-	ID                string                   `json:"id"`
-	X                 int                      `json:"x"`
-	Y                 int                      `json:"y"`
-	Resources         map[string]ResourceState `json:"resources"`
-	Storage           map[string]StorageState  `json:"storage"`
-	Buildings         []BuildingInfo           `json:"buildings"`
-	StationedInfantry int                      `json:"stationedInfantry"`
-	BuildJob          *domain.BuildJob         `json:"buildJob,omitempty"`
-	Training          TrainingState            `json:"training"`
+	ID                 string                   `json:"id"`
+	X                  int                      `json:"x"`
+	Y                  int                      `json:"y"`
+	Resources          map[string]ResourceState `json:"resources"`
+	Storage            map[string]StorageState  `json:"storage"`
+	Buildings          []BuildingInfo           `json:"buildings"`
+	StationedInfantry  int                      `json:"stationedInfantry"`
+	ReinforcementsHere []ReinforcementInfo      `json:"reinforcementsHere,omitempty"`
+	ReinforcementsAway []ReinforcementInfo      `json:"reinforcementsAway,omitempty"`
+	BuildJob           *domain.BuildJob         `json:"buildJob,omitempty"`
+	Training           TrainingState            `json:"training"`
 }
 
 // MarchState - марш, видимый игроку: свой или идущий на его поселение.
@@ -152,6 +164,35 @@ func (e *Engine) GetSettlementState(settlementID string, now int64) (*Settlement
 		c.EventID = ""
 		job = &c
 	}
+	var reinfHere []ReinforcementInfo
+	for _, originID := range sortedKeys(v.Reinforcements) {
+		count := v.Reinforcements[originID]
+		if count <= 0 {
+			continue
+		}
+		info := ReinforcementInfo{SettlementID: originID, Infantry: count}
+		if origin := e.World.Settlements[originID]; origin != nil {
+			info.PlayerID = origin.PlayerID
+			info.X = origin.X
+			info.Y = origin.Y
+		}
+		reinfHere = append(reinfHere, info)
+	}
+	var reinfAway []ReinforcementInfo
+	for _, otherID := range sortedKeys(e.World.Settlements) {
+		other := e.World.Settlements[otherID]
+		count := other.Reinforcements[v.ID]
+		if count <= 0 {
+			continue
+		}
+		reinfAway = append(reinfAway, ReinforcementInfo{
+			SettlementID: other.ID,
+			PlayerID:     other.PlayerID,
+			X:            other.X,
+			Y:            other.Y,
+			Infantry:     count,
+		})
+	}
 	return &SettlementState{
 		ID:        v.ID,
 		X:         v.X,
@@ -161,9 +202,11 @@ func (e *Engine) GetSettlementState(settlementID string, now int64) (*Settlement
 			domain.CategoryFood:    {CapMilli: util.UnitsToMilli(e.Cfg.World.StorageCapacityFood)},
 			domain.CategoryNonFood: {CapMilli: util.UnitsToMilli(e.Cfg.World.StorageCapacityNonFood)},
 		},
-		Buildings:         buildings,
-		StationedInfantry: v.StationedInfantry,
-		BuildJob:          job,
+		Buildings:          buildings,
+		StationedInfantry:  v.StationedInfantry,
+		ReinforcementsHere: reinfHere,
+		ReinforcementsAway: reinfAway,
+		BuildJob:           job,
 		Training: TrainingState{
 			Remaining:      v.TrainQueueRemaining,
 			NextFinishUnix: v.TrainNextFinishUnix,

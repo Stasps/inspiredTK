@@ -53,8 +53,9 @@ type Settlement struct {
 	TrainNextFinishUnix int64            `json:"trainNextFinishUnix"`
 	// TrainEventID - id события планировщика об окончании всей очереди
 	// тренировки.
-	TrainEventID      string `json:"trainEventId,omitempty"`
-	StationedInfantry int    `json:"stationedInfantry"`
+	TrainEventID      string         `json:"trainEventId,omitempty"`
+	StationedInfantry int            `json:"stationedInfantry"`
+	Reinforcements    map[string]int `json:"reinforcements,omitempty"`
 }
 
 // Clone возвращает независимую копию поселения: карты и стройка
@@ -71,6 +72,12 @@ func (s *Settlement) Clone() *Settlement {
 	for k, v := range s.ResourcesMilli {
 		c.ResourcesMilli[k] = v
 	}
+	if s.Reinforcements != nil {
+		c.Reinforcements = make(map[string]int, len(s.Reinforcements))
+		for k, v := range s.Reinforcements {
+			c.Reinforcements[k] = v
+		}
+	}
 	if s.BuildJob != nil {
 		job := *s.BuildJob
 		c.BuildJob = &job
@@ -78,14 +85,15 @@ func (s *Settlement) Clone() *Settlement {
 	return &c
 }
 
-// MarchType - тип марша: атака, набег или возврат домой.
+// MarchType - тип марша: атака, набег, подкрепление или возврат домой.
 type MarchType string
 
 // Типы маршей.
 const (
-	MarchAttack MarchType = "attack"
-	MarchRaid   MarchType = "raid"
-	MarchReturn MarchType = "return"
+	MarchAttack    MarchType = "attack"
+	MarchRaid      MarchType = "raid"
+	MarchReinforce MarchType = "reinforce"
+	MarchReturn    MarchType = "return"
 )
 
 // March - движущийся отряд пехотинцев.

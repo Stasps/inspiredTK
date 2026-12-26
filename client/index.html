@@ -195,8 +195,76 @@
         .building button:hover { background: var(--accent-hover); }
         .building button:disabled { background: #555; cursor: not-allowed; }
 
-        .march { margin: 2px 0; }
+        .march {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin: 4px 0;
+        }
         .march.incoming { color: var(--error); }
+        .march.reinforce { color: var(--success); }
+        .march button, .reinforcement button {
+            padding: 2px 8px;
+            font-size: 12px;
+            background: var(--bg-secondary);
+            border: 1px solid var(--accent);
+            border-radius: 4px;
+            color: var(--text-primary);
+            cursor: pointer;
+        }
+        .march button:hover, .reinforcement button:hover { background: var(--accent); color: #000; }
+        .march-form {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+        .march-form label {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            font-size: 13px;
+            color: var(--text-secondary);
+        }
+        .march-form input, .march-form select {
+            padding: 4px 6px;
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            color: var(--text-primary);
+            font-size: 13px;
+        }
+        .march-form input[type="number"] { width: 64px; }
+        .march-form button {
+            padding: 5px 12px;
+            background: var(--accent);
+            border: none;
+            border-radius: 4px;
+            color: #000;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        .march-form button:hover { background: var(--accent-hover); }
+        .reinforcement {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin: 4px 0;
+            font-size: 13px;
+        }
+        .reinforcements-section {
+            margin-top: 12px;
+            padding-top: 10px;
+            border-top: 1px solid var(--border);
+        }
+        .reinforcements-section h3 {
+            font-size: 14px;
+            color: var(--text-secondary);
+            margin-bottom: 6px;
+        }
 
         .log {
             height: 200px;
@@ -339,6 +407,7 @@
         /* Своё поселение - клетка поселения с рамкой цвета текста. */
         .map-cell.settlement.own,
         .swatch.own { box-shadow: inset 0 0 0 2px var(--text-primary); }
+        .map-cell.selected { outline: 2px solid var(--accent); z-index: 15; }
 
         .cell-info {
             margin-top: 15px;
@@ -347,7 +416,27 @@
             border-radius: 4px;
             font-size: 14px;
             min-height: 40px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
         }
+        #cell-selected {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        #cell-selected button {
+            padding: 4px 10px;
+            background: var(--accent);
+            border: none;
+            border-radius: 4px;
+            color: #000;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 13px;
+        }
+        #cell-selected button:hover { background: var(--accent-hover); }
 
         #map-log {
             margin-top: 15px;
@@ -439,7 +528,29 @@
 
                 <div class="panel">
                     <h2>Марши</h2>
+                    <form class="march-form" id="march-form" onsubmit="event.preventDefault(); sendMarchForm();">
+                        <label>X <input type="number" id="march-x" value="0" required></label>
+                        <label>Y <input type="number" id="march-y" value="0" required></label>
+                        <label>Юнит
+                            <select id="march-unit">
+                                <option value="militia">Ополченец</option>
+                            </select>
+                        </label>
+                        <label>Кол-во <input type="number" id="march-count" min="1" value="1" required></label>
+                        <label>Тип
+                            <select id="march-type">
+                                <option value="attack">Нападение</option>
+                                <option value="raid">Набег</option>
+                                <option value="reinforce">Подкрепление</option>
+                            </select>
+                        </label>
+                        <button type="submit">Отправить</button>
+                    </form>
                     <div id="marches">Нет маршей</div>
+                    <div class="reinforcements-section">
+                        <h3>Подкрепления</h3>
+                        <div id="reinforcements">Нет подкреплений</div>
+                    </div>
                 </div>
 
                 <div class="panel debug-panel" id="debug-panel">
@@ -486,7 +597,8 @@
             <div class="map-grid" id="map-grid"></div>
 
             <div class="cell-info" id="cell-info">
-                Наведите курсор на клетку для информации
+                <div id="cell-hover">Наведите курсор на клетку для информации</div>
+                <div id="cell-selected" class="hidden"></div>
             </div>
 
             <div class="log" id="map-log"></div>
@@ -572,7 +684,7 @@
         const TICK_MS = 250;
 
         // Команды над поселением несут settlementId; сервер проверяет владельца.
-        const SETTLEMENT_COMMANDS = new Set(['upgrade_building', 'train_unit', 'add_resources', 'finish_now']);
+        const SETTLEMENT_COMMANDS = new Set(['upgrade_building', 'train_unit', 'add_resources', 'finish_now', 'send_march']);
 
         // ===== WebSocket connection =====
         const RECONNECT_BASE_MS = 1000;
@@ -804,6 +916,7 @@
             settlement = (state.settlements || []).find(x => x.id === currentSettlementId) || null;
 
             buildMarchList();
+            buildReinforcementList();
             if (settlement) {
                 for (const id of ['concrete', 'plastic', 'metal', 'food']) {
                     const r = settlement.resources[id] || { ratePerHour: 0 };
@@ -828,8 +941,11 @@
             const exactNow = stateServerUnix + exact;
 
             setText('server-time', formatTime(now));
+            const marchList = document.getElementById('marches');
             marches.forEach((m, i) => {
-                setElementText(document.getElementById('marches').children[i], marchText(m, now));
+                const row = marchList.children[i];
+                const textEl = row && row.querySelector('.march-text');
+                setElementText(textEl, marchText(m, now));
             });
 
             if (!settlement) return;
@@ -887,9 +1003,10 @@
             return r.amountMilli + producedMilli(r, elapsed) * share;
         }
 
-        const MARCH_NAMES = { attack: 'атака', raid: 'набег', 'return': 'возврат' };
+        const MARCH_NAMES = { attack: 'атака', raid: 'набег', reinforce: 'подкрепление', 'return': 'возврат' };
 
-        // Строки маршей создаются по новому состоянию, их текст пишет renderTime.
+        // Строки маршей создаются по новому состоянию, их текст пишет renderTime
+        // только в .march-text, чтобы не затирать кнопку отмены.
         function buildMarchList() {
             const list = document.getElementById('marches');
             list.innerHTML = '';
@@ -899,16 +1016,100 @@
             }
             for (const m of marches) {
                 const div = document.createElement('div');
-                div.className = m.incoming ? 'march incoming' : 'march';
+                if (m.incoming) {
+                    div.className = m.type === 'reinforce' ? 'march reinforce' : 'march incoming';
+                } else {
+                    div.className = 'march';
+                }
+                const textSpan = document.createElement('span');
+                textSpan.className = 'march-text';
+                div.appendChild(textSpan);
+                if (!m.incoming && m.type !== 'return') {
+                    const btn = document.createElement('button');
+                    btn.textContent = 'Отменить';
+                    btn.addEventListener('click', () => {
+                        sendCommand('cancel_march', { marchId: m.id });
+                    });
+                    div.appendChild(btn);
+                }
                 list.appendChild(div);
             }
         }
 
         function marchText(m, now) {
             const kind = MARCH_NAMES[m.type] || m.type;
-            const who = m.incoming ? `Вражеская ${kind}` : `Мой отряд, ${kind}`;
+            let who;
+            if (m.incoming && m.type === 'reinforce') {
+                who = 'Подкрепление';
+            } else {
+                who = m.incoming ? `Вражеская ${kind}` : `Мой отряд, ${kind}`;
+            }
             return `${who}: (${m.fromX}, ${m.fromY}) → (${m.toX}, ${m.toY}), ` +
                 `юнитов: ${m.infantry}, прибытие ${timeLeft(m.arriveUnix, now)}`;
+        }
+
+        function sendMarchForm() {
+            const toX = parseInt(document.getElementById('march-x').value, 10);
+            const toY = parseInt(document.getElementById('march-y').value, 10);
+            const unit = document.getElementById('march-unit').value;
+            const count = parseInt(document.getElementById('march-count').value, 10);
+            const type = document.getElementById('march-type').value;
+            if (Number.isNaN(toX) || Number.isNaN(toY)) {
+                log('Укажите корректные координаты цели', 'error');
+                return;
+            }
+            if (Number.isNaN(count) || count <= 0) {
+                log('Количество юнитов должно быть больше 0', 'error');
+                return;
+            }
+            sendCommand('send_march', { toX, toY, unit, count, type });
+        }
+
+        function buildReinforcementList() {
+            const container = document.getElementById('reinforcements');
+            container.innerHTML = '';
+            const here = (settlement && settlement.reinforcementsHere) || [];
+            const away = (settlement && settlement.reinforcementsAway) || [];
+            if (here.length === 0 && away.length === 0) {
+                container.textContent = 'Нет подкреплений';
+                return;
+            }
+            for (const r of here) {
+                const div = document.createElement('div');
+                div.className = 'reinforcement';
+                const label = document.createElement('span');
+                const owner = r.playerId ? ` (${r.playerId})` : '';
+                label.textContent = `В поселении от ${r.settlementId}${owner} (${r.x}, ${r.y}): ${r.infantry}`;
+                div.appendChild(label);
+                const btn = document.createElement('button');
+                btn.textContent = 'Вернуть';
+                btn.addEventListener('click', () => {
+                    sendCommand('recall_reinforcement', {
+                        fromSettlementId: settlement.id,
+                        originSettlementId: r.settlementId
+                    });
+                });
+                div.appendChild(btn);
+                container.appendChild(div);
+            }
+            for (const r of away) {
+                const div = document.createElement('div');
+                div.className = 'reinforcement';
+                const label = document.createElement('span');
+                const owner = r.playerId ? ` (${r.playerId})` : '';
+                label.textContent = `В ${r.settlementId}${owner} (${r.x}, ${r.y}): ${r.infantry}`;
+                div.appendChild(label);
+                const btn = document.createElement('button');
+                btn.textContent = 'Отозвать';
+                btn.addEventListener('click', () => {
+                    sendCommand('recall_reinforcement', {
+                        fromSettlementId: r.settlementId,
+                        originSettlementId: settlement.id
+                    });
+                });
+                div.appendChild(btn);
+                container.appendChild(div);
+            }
         }
 
         function updateBuildProgress(buildJob, serverNow, exactNow) {
@@ -1128,6 +1329,8 @@
             loadMap();
         }
 
+        let selectedCell = null; // { x, y, cell }
+
         function renderMap(area) {
             const grid = document.getElementById('map-grid');
             const width = area.x2 - area.x1 + 1;
@@ -1148,8 +1351,14 @@
                     if (cell && cell.type === 'settlement' && cell.owner === playerId) {
                         div.classList.add('own');
                     }
+                    if (selectedCell && selectedCell.x === x && selectedCell.y === y) {
+                        div.classList.add('selected');
+                    }
                     div.addEventListener('mouseenter', () => {
                         showCellInfo(cell, x, y);
+                    });
+                    div.addEventListener('click', () => {
+                        selectMapCell(div, cell, x, y);
                     });
                     fragment.appendChild(div);
                 }
@@ -1160,30 +1369,51 @@
                 `x: ${area.x1}..${area.x2}, y: ${area.y1}..${area.y2}`;
         }
 
-        function showCellInfo(cell, x, y) {
-            const info = document.getElementById('cell-info');
+        function isTargetableCell(cell) {
+            return Boolean(cell && (cell.type === 'camp' || (cell.type === 'settlement' && cell.owner !== playerId)));
+        }
 
-            if (!cell) {
-                info.textContent = `(${x}, ${y}) - пустая клетка`;
-                return;
+        function selectMapCell(el, cell, x, y) {
+            if (!isTargetableCell(cell)) return;
+            document.querySelectorAll('.map-cell.selected').forEach(node => node.classList.remove('selected'));
+            el.classList.add('selected');
+            selectedCell = { x, y, cell };
+            document.getElementById('march-x').value = x;
+            document.getElementById('march-y').value = y;
+            if (cell.type === 'camp') {
+                const typeSel = document.getElementById('march-type');
+                if (typeSel.value === 'reinforce') typeSel.value = 'attack';
             }
+            const selBox = document.getElementById('cell-selected');
+            selBox.innerHTML = '';
+            const span = document.createElement('span');
+            span.textContent = `Выбрана цель: (${x}, ${y}) - ${cellLabel(cell, x, y)}`;
+            const btn = document.createElement('button');
+            btn.textContent = 'Отправить отряд сюда';
+            btn.addEventListener('click', () => {
+                location.hash = 'main';
+            });
+            selBox.appendChild(span);
+            selBox.appendChild(btn);
+            selBox.classList.remove('hidden');
+        }
 
-            let text = `(${x}, ${y}) - `;
-
+        function cellLabel(cell, x, y) {
+            if (!cell) return 'пустая клетка';
             switch (cell.type) {
                 case 'settlement':
-                    text += `поселение ${cell.id}`;
-                    if (cell.owner === playerId) text += ' (ваше)';
-                    else if (cell.owner) text += ` (владелец: ${cell.owner})`;
-                    break;
+                    if (cell.owner === playerId) return `поселение ${cell.id} (ваше)`;
+                    return cell.owner ? `поселение ${cell.id} (владелец: ${cell.owner})` : `поселение ${cell.id}`;
                 case 'camp':
-                    text += `лагерь мародёров ${cell.id}`;
-                    break;
+                    return `лагерь мародёров ${cell.id}`;
                 default:
-                    text += cell.type;
+                    return cell.type;
             }
+        }
 
-            info.textContent = text;
+        function showCellInfo(cell, x, y) {
+            const info = document.getElementById('cell-hover');
+            info.textContent = `(${x}, ${y}) - ${cellLabel(cell, x, y)}`;
         }
 
         // ===== Logging =====

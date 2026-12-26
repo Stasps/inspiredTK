@@ -148,3 +148,81 @@ func TestReadDoesNotChangeWorld(t *testing.T) {
 		t.Fatalf("snapshot resources not accrued: %d <= %d", s.Resources["concrete"].AmountMilli, v.ResourcesMilli["concrete"])
 	}
 }
+
+func TestJournalReplayWithMarchesAndReinforcements(t *testing.T) {
+	live := newTestEngine(t, testT0)
+	live.Cfg.World.DebugMode = true
+	camp := placeCamp(t, live, 6, 8, 1)
+	camp.StockMilli = map[string]int64{"concrete": 200_000, "metal": 150_000}
+	camp.NextAttackUnix = testT0 + 10*86400
+	live.armCamp(camp, testT0)
+	snapshot := worldJSON(t, live.World)
+
+	r := &liveRun{t: t, e: live}
+	r.cmd(testT0, "alice", CmdJoinPlayer, nil)
+	r.cmd(testT0+1, "bob", CmdJoinPlayer, nil)
+	alice, bob := r.settlement("alice"), r.settlement("bob")
+	bobS := live.World.Settlements[bob]
+	r.cmd(testT0+2, "alice", "add_resources", map[string]any{"settlementId": alice, "concrete": 2000, "metal": 1000, "food": 1000})
+	r.cmd(testT0+3, "alice", "upgrade_building", map[string]any{"settlementId": alice, "building": "barracks"})
+	r.cmd(testT0+4, "alice", "finish_now", map[string]any{"settlementId": alice})
+	r.cmd(testT0+5, "alice", "train_unit", map[string]any{"settlementId": alice, "unit": "militia", "count": 10})
+	r.cmd(testT0+6, "alice", "finish_now", map[string]any{"settlementId": alice})
+
+	// Отправка атаки на лагерь и отмена.
+	r.cmd(testT0+10, "alice", "send_march", map[string]any{
+		"settlementId": alice, "type": "attack", "toX": 6, "toY": 8, "unit": "militia", "count": 3,
+	})
+	var cancelID string
+	for id, m := range live.World.Marches {
+		if m.Type == domain.MarchAttack {
+			cancelID = id
+		}
+	}
+	if cancelID == "" {
+		t.Fatal("expected attack march to cancel")
+	}
+	r.cmd(testT0+15, "alice", "cancel_march", map[string]any{"marchId": cancelID})
+	r.read(testT0 + 25)
+
+	// Повторная атака на лагерь и подкрепление к bob.
+	r.cmd(testT0+30, "alice", "send_march", map[string]any{
+		"settlementId": alice, "type": "attack", "toX": 6, "toY": 8, "count": 4,
+	})
+	r.cmd(testT0+31, "alice", "send_march", map[string]any{
+		"settlementId": alice, "type": "reinforce", "toX": bobS.X, "toY": bobS.Y, "count": 3,
+	})
+	var reinfArrive int64
+	for _, m := range live.World.Marches {
+		if m.Type == domain.MarchReinforce {
+			reinfArrive = m.ArriveUnix
+		}
+	}
+	r.read(reinfArrive + 1)
+	r.cmd(reinfArrive+10, "bob", "recall_reinforcement", map[string]any{
+		"fromSettlementId": bob, "originSettlementId": alice, "count": 1,
+	})
+	r.cmd(reinfArrive+11, "alice", "recall_reinforcement", map[string]any{
+		"fromSettlementId": bob, "originSettlementId": alice,
+	})
+	final := reinfArrive + 2*86400
+	live.Advance(final)
+
+	var w domain.World
+	if err := json.Unmarshal([]byte(snapshot), &w); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+	restored := NewEngine(live.Cfg, &w, persistence.NewEventLog(io.Discard))
+	for _, rec := range r.records {
+		_ = restored.ReplayRecord(rec)
+	}
+	restored.Advance(final)
+
+	got, want := worldJSON(t, restored.World), worldJSON(t, live.World)
+	if got != want {
+		t.Fatalf("replayed world with marches differs from live\nlive:     %.600s\nreplayed: %.600s", want, got)
+	}
+	if r.failed != 0 {
+		t.Fatalf("expected all commands to succeed, got %d failed", r.failed)
+	}
+}

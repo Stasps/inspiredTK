@@ -18,14 +18,14 @@ func (e *Engine) provisionPerUnit(distMilli int64) int64 {
 	return 0
 }
 
-// SendMarch отправляет марш (атаку или набег) из поселения на клетку с лагерем
-// мародёров или чужой поселением. Провиант списывается при отправке
-// (documentation/game-design.md, «Марши и провиант»).
+// SendMarch отправляет марш (атаку, набег или подкрепление) из поселения на
+// клетку с лагерем мародёров или чужим поселением. Провиант списывается при
+// отправке (documentation/game-design.md, «Марши и провиант»).
 //
 // Returns: id созданного марша.
 func (e *Engine) SendMarch(playerID, settlementID string, marchType domain.MarchType, toX, toY, units int, now int64) (string, error) {
-	if marchType != domain.MarchAttack && marchType != domain.MarchRaid {
-		return "", fmt.Errorf("march type must be %q or %q", domain.MarchAttack, domain.MarchRaid)
+	if marchType != domain.MarchAttack && marchType != domain.MarchRaid && marchType != domain.MarchReinforce {
+		return "", fmt.Errorf("march type must be %q, %q or %q", domain.MarchAttack, domain.MarchRaid, domain.MarchReinforce)
 	}
 	if units <= 0 {
 		return "", errors.New("march units must be positive")
@@ -46,6 +46,9 @@ func (e *Engine) SendMarch(playerID, settlementID string, marchType domain.March
 	var targetSettlementID, targetCampID string
 	switch {
 	case cell.CampID != "":
+		if marchType == domain.MarchReinforce {
+			return "", errors.New("cannot reinforce a marauder camp")
+		}
 		targetCampID = cell.CampID
 	case cell.SettlementID != "":
 		if cell.SettlementID == settlementID {
@@ -142,11 +145,81 @@ func (e *Engine) resolveMarch(m *domain.March, now int64) {
 		e.resolveReturn(m, now)
 		return
 	}
+	if m.Type == domain.MarchReinforce {
+		e.resolveReinforce(m, now)
+		return
+	}
 	if m.TargetCampID != "" {
 		e.resolveCampBattle(m, now)
 		return
 	}
 	e.resolveSettlementBattle(m, now)
+}
+
+// resolveReinforce размещает прибывшее подкрепление в целевом поселении.
+func (e *Engine) resolveReinforce(m *domain.March, now int64) {
+	v := e.World.Settlements[m.TargetSettlementID]
+	if v == nil {
+		e.sendSurvivorsHome(m, m.Infantry, nil, now)
+		return
+	}
+	if v.Reinforcements == nil {
+		v.Reinforcements = make(map[string]int)
+	}
+	v.Reinforcements[m.OriginSettlementID] += m.Infantry
+	e.touch(m.PlayerID)
+	e.touch(v.PlayerID)
+}
+
+// RecallReinforcement отзывает подкрепление (полностью при count == 0) и
+// отправляет его обратным маршем в родное поселение. Вызывать может владелец
+// войск или хозяин поселения, где они стоят.
+func (e *Engine) RecallReinforcement(playerID, fromSettlementID, originSettlementID string, count int, now int64) (string, error) {
+	from := e.World.Settlements[fromSettlementID]
+	if from == nil {
+		return "", fmt.Errorf("unknown settlement %q", fromSettlementID)
+	}
+	origin := e.World.Settlements[originSettlementID]
+	if origin == nil {
+		return "", fmt.Errorf("unknown origin settlement %q", originSettlementID)
+	}
+	if playerID != origin.PlayerID && playerID != from.PlayerID {
+		return "", fmt.Errorf("player %q cannot recall reinforcements from %q to %q", playerID, fromSettlementID, originSettlementID)
+	}
+	stationed := from.Reinforcements[originSettlementID]
+	if stationed <= 0 {
+		return "", fmt.Errorf("no reinforcements from %q stationed in %q", originSettlementID, fromSettlementID)
+	}
+	if count == 0 {
+		count = stationed
+	}
+	if count < 0 || count > stationed {
+		return "", fmt.Errorf("invalid recall count %d (stationed %d)", count, stationed)
+	}
+	from.Reinforcements[originSettlementID] -= count
+	if from.Reinforcements[originSettlementID] == 0 {
+		delete(from.Reinforcements, originSettlementID)
+	}
+	if len(from.Reinforcements) == 0 {
+		from.Reinforcements = nil
+	}
+	returnID := e.newID("m")
+	e.addMarch(&domain.March{
+		ID:                 returnID,
+		PlayerID:           origin.PlayerID,
+		Type:               domain.MarchReturn,
+		Infantry:           count,
+		FromX:              from.X,
+		FromY:              from.Y,
+		ToX:                origin.X,
+		ToY:                origin.Y,
+		OriginSettlementID: origin.ID,
+		DepartUnix:         now,
+		ArriveUnix:         now + e.travelSeconds(from.X, from.Y, origin.X, origin.Y),
+	})
+	e.touch(from.PlayerID)
+	e.touch(origin.PlayerID)
+	return returnID, nil
 }
 
 // resolveReturn возвращает отряд домой: юниты в гарнизон, добыча на склад.
@@ -162,8 +235,81 @@ func (e *Engine) resolveReturn(m *domain.March, now int64) {
 	}
 }
 
+// takeLoot забирает из stock не больше capacityMilli милли-единиц ресурсов:
+// при нехватке грузоподъёмности доли берутся пропорционально (целочисленный
+// floor), остаток делится по 1 милли-единице в отсортированном порядке ключей.
+// Взятое вычитается из stock, опустевшие ключи удаляются.
+func takeLoot(stock map[string]int64, capacityMilli int64) map[string]int64 {
+	if capacityMilli <= 0 || len(stock) == 0 {
+		return nil
+	}
+	keys := sortedKeys(stock)
+	var total int64
+	for _, k := range keys {
+		if stock[k] > 0 {
+			total += stock[k]
+		}
+	}
+	if total <= 0 {
+		return nil
+	}
+	loot := make(map[string]int64, len(keys))
+	if total <= capacityMilli {
+		for _, k := range keys {
+			if stock[k] > 0 {
+				loot[k] = stock[k]
+			}
+			delete(stock, k)
+		}
+		return loot
+	}
+	var takenSum int64
+	for _, k := range keys {
+		if stock[k] <= 0 {
+			continue
+		}
+		take := stock[k] * capacityMilli / total
+		loot[k] = take
+		takenSum += take
+	}
+	rem := capacityMilli - takenSum
+	for _, k := range keys {
+		if rem <= 0 {
+			break
+		}
+		if stock[k] <= 0 {
+			continue
+		}
+		avail := stock[k] - loot[k]
+		if avail <= 0 {
+			continue
+		}
+		add := rem
+		if add > avail {
+			add = avail
+		}
+		loot[k] += add
+		rem -= add
+	}
+	for _, k := range keys {
+		taken := loot[k]
+		if taken <= 0 {
+			delete(loot, k)
+			continue
+		}
+		stock[k] -= taken
+		if stock[k] <= 0 {
+			delete(stock, k)
+		}
+	}
+	if len(loot) == 0 {
+		return nil
+	}
+	return loot
+}
+
 // resolveCampBattle - прибытие марша игрока к лагерю мародёров. При победе
-// выжившие забирают запас лагеря и идут домой.
+// выжившие забирают запас лагеря в пределах грузоподъёмности и идут домой.
 func (e *Engine) resolveCampBattle(m *domain.March, now int64) {
 	camp := e.World.Camps[m.TargetCampID]
 	if camp == nil {
@@ -175,11 +321,84 @@ func (e *Engine) resolveCampBattle(m *domain.March, now int64) {
 	camp.Infantry -= out.DefenderLosses
 	survivors := m.Infantry - out.AttackerLosses
 	var loot map[string]int64
-	if out.AttackerWon && len(camp.StockMilli) > 0 {
-		loot = camp.StockMilli
-		camp.StockMilli = map[string]int64{}
+	if out.AttackerWon && survivors > 0 && len(camp.StockMilli) > 0 {
+		capacityMilli := int64(survivors) * e.Cfg.UnitByID["militia"].CarryCapacity * util.MilliPerUnit
+		loot = takeLoot(camp.StockMilli, capacityMilli)
 	}
 	e.sendSurvivorsHome(m, survivors, loot, now)
+}
+
+func totalReinforcements(v *domain.Settlement) int {
+	total := 0
+	for _, n := range v.Reinforcements {
+		if n > 0 {
+			total += n
+		}
+	}
+	return total
+}
+
+// applyDefenderLosses распределяет потери обороны между гарнизоном поселения
+// и стоящими подкреплениями детерминированно (пропорционально с floor, остаток
+// по 1 юниту: сначала хозяин, затем подкрепления по sortedKeys).
+func (e *Engine) applyDefenderLosses(v *domain.Settlement, losses, totalDef int) {
+	if losses <= 0 || totalDef <= 0 {
+		return
+	}
+	originIDs := sortedKeys(v.Reinforcements)
+	if losses >= totalDef {
+		v.StationedInfantry = 0
+		for _, id := range originIDs {
+			if origin := e.World.Settlements[id]; origin != nil {
+				e.touch(origin.PlayerID)
+			}
+		}
+		v.Reinforcements = nil
+		e.touch(v.PlayerID)
+		return
+	}
+
+	hostLoss := v.StationedInfantry * losses / totalDef
+	reinfLosses := make(map[string]int, len(originIDs))
+	sum := hostLoss
+	for _, id := range originIDs {
+		l := v.Reinforcements[id] * losses / totalDef
+		reinfLosses[id] = l
+		sum += l
+	}
+	rem := losses - sum
+	if rem > 0 && hostLoss < v.StationedInfantry {
+		hostLoss++
+		rem--
+	}
+	for _, id := range originIDs {
+		if rem <= 0 {
+			break
+		}
+		if reinfLosses[id] < v.Reinforcements[id] {
+			reinfLosses[id]++
+			rem--
+		}
+	}
+
+	v.StationedInfantry -= hostLoss
+	for _, id := range originIDs {
+		l := reinfLosses[id]
+		if l <= 0 {
+			continue
+		}
+		v.Reinforcements[id] -= l
+		if v.Reinforcements[id] <= 0 {
+			delete(v.Reinforcements, id)
+		}
+		if origin := e.World.Settlements[id]; origin != nil {
+			e.touch(origin.PlayerID)
+		}
+	}
+	if len(v.Reinforcements) == 0 {
+		v.Reinforcements = nil
+	}
+	e.touch(v.PlayerID)
 }
 
 // resolveSettlementBattle - прибытие марша к поселению (мародёрская атака или PvP).
@@ -191,9 +410,10 @@ func (e *Engine) resolveSettlementBattle(m *domain.March, now int64) {
 		return
 	}
 	e.applyTraining(v, now)
-	out := ResolveBattle(m.Infantry, v.StationedInfantry, m.Type, e.battleParams())
-	e.logBattle(m, v.ID, v.StationedInfantry, out, now)
-	v.StationedInfantry -= out.DefenderLosses
+	totalDef := v.StationedInfantry + totalReinforcements(v)
+	out := ResolveBattle(m.Infantry, totalDef, m.Type, e.battleParams())
+	e.logBattle(m, v.ID, totalDef, out, now)
+	e.applyDefenderLosses(v, out.DefenderLosses, totalDef)
 	survivors := m.Infantry - out.AttackerLosses
 	if m.OriginCampID != "" {
 		if camp := e.World.Camps[m.OriginCampID]; camp != nil {

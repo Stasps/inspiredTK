@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"inspiredtk/server/internal/domain"
 	"inspiredtk/server/internal/persistence"
 )
 
@@ -17,11 +18,14 @@ const CmdJoinPlayer = "join_player"
 
 // worldCommands - команды клиента, которые меняют мир и пишутся в журнал.
 var worldCommands = map[string]bool{
-	"add_resources":    true,
-	"upgrade_building": true,
-	"train_unit":       true,
-	"finish_now":       true,
-	"skip_time":        true,
+	"add_resources":        true,
+	"upgrade_building":     true,
+	"train_unit":           true,
+	"finish_now":           true,
+	"skip_time":            true,
+	"send_march":           true,
+	"cancel_march":         true,
+	"recall_reinforcement": true,
 }
 
 // IsWorldCommand сообщает, что команда клиента меняет мир: её нужно
@@ -109,6 +113,60 @@ func (e *Engine) ApplyCommand(playerID, name string, data map[string]any, now in
 			return fmt.Errorf("skip_time: invalid seconds parameter")
 		}
 		return e.SkipTime(seconds)
+	case "send_march":
+		sid, err := settlementID()
+		if err != nil {
+			return err
+		}
+		marchType, ok := data["type"].(string)
+		if !ok || marchType == "" {
+			return fmt.Errorf("send_march: missing type parameter")
+		}
+		toX, ok := ToInt64(data["toX"])
+		if !ok {
+			return fmt.Errorf("send_march: invalid toX parameter")
+		}
+		toY, ok := ToInt64(data["toY"])
+		if !ok {
+			return fmt.Errorf("send_march: invalid toY parameter")
+		}
+		count, ok := ToInt64(data["count"])
+		if !ok || count <= 0 {
+			return fmt.Errorf("send_march: invalid count parameter")
+		}
+		if rawUnit, exists := data["unit"]; exists && rawUnit != nil {
+			unit, ok := rawUnit.(string)
+			if !ok || (unit != "" && unit != "militia") {
+				return fmt.Errorf("send_march: invalid unit parameter")
+			}
+		}
+		_, err = e.SendMarch(playerID, sid, domain.MarchType(marchType), int(toX), int(toY), int(count), now)
+		return err
+	case "cancel_march":
+		marchID, ok := data["marchId"].(string)
+		if !ok || marchID == "" {
+			return fmt.Errorf("cancel_march: missing marchId parameter")
+		}
+		return e.CancelMarch(playerID, marchID, now)
+	case "recall_reinforcement":
+		fromID, ok := data["fromSettlementId"].(string)
+		if !ok || fromID == "" {
+			return fmt.Errorf("recall_reinforcement: missing fromSettlementId parameter")
+		}
+		originID, ok := data["originSettlementId"].(string)
+		if !ok || originID == "" {
+			return fmt.Errorf("recall_reinforcement: missing originSettlementId parameter")
+		}
+		count := 0
+		if rawCount, exists := data["count"]; exists && rawCount != nil {
+			c, ok := ToInt64(rawCount)
+			if !ok {
+				return fmt.Errorf("recall_reinforcement: invalid count parameter")
+			}
+			count = int(c)
+		}
+		_, err := e.RecallReinforcement(playerID, fromID, originID, count, now)
+		return err
 	default:
 		return fmt.Errorf("unknown command: %s", name)
 	}
