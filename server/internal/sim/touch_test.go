@@ -56,8 +56,8 @@ func TestHireFinishEvent(t *testing.T) {
 	wantTouched(t, e, "before the end of the queue")
 	e.Advance(testT0 + 3*sec)
 	wantTouched(t, e, "end of the queue", "p1")
-	if v.StationedInfantry != 3 || v.TrainQueueRemaining != 0 {
-		t.Fatalf("infantry %d queue %d, want 3 and 0", v.StationedInfantry, v.TrainQueueRemaining)
+	if v.Units["militia"] != 3 || len(v.TrainQueue) != 0 {
+		t.Fatalf("militia %d queue %+v, want 3 and empty", v.Units["militia"], v.TrainQueue)
 	}
 }
 
@@ -65,12 +65,12 @@ func TestHireFinishEvent(t *testing.T) {
 func TestRestoreSchedulesHireFinish(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
-	v.TrainQueueRemaining = 2
+	v.TrainQueue = []domain.TrainOrder{{UnitType: "militia", Count: 2}}
 	v.TrainNextFinishUnix = testT0 + 10
 	restored := NewEngine(e.Cfg, e.World, e.events)
 	restored.Advance(testT0 + 10 + e.Cfg.UnitByID["militia"].TrainSeconds)
-	if v.StationedInfantry != 2 {
-		t.Fatalf("infantry %d, want 2", v.StationedInfantry)
+	if v.Units["militia"] != 2 {
+		t.Fatalf("militia %d, want 2", v.Units["militia"])
 	}
 }
 
@@ -80,7 +80,7 @@ func TestMarchTouchesOwnerAndDefender(t *testing.T) {
 	v1 := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
 	newPlayerSettlement(t, e, "p2", 12, 10, testT0)
 	newPlayerSettlement(t, e, "p3", -20, -20, testT0)
-	v1.StationedInfantry = 5
+	v1.Units = map[string]int{"militia": 5}
 	e.TakeTouched()
 
 	id, err := e.SendMarch("p1", v1.ID, domain.MarchAttack, 12, 10, 5, testT0)
@@ -99,7 +99,7 @@ func TestChangedPlayersAppliesDueEventsFirst(t *testing.T) {
 	e.Cfg.World.DebugMode = true
 	v1 := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
 	v2 := newPlayerSettlement(t, e, "p2", 12, 10, testT0)
-	v1.StationedInfantry = 5
+	v1.Units = map[string]int{"militia": 5}
 	v2.Buildings["barracks"] = 3
 	id, err := e.SendMarch("p1", v1.ID, domain.MarchAttack, 12, 10, 5, testT0)
 	if err != nil {
@@ -114,7 +114,7 @@ func TestChangedPlayersAppliesDueEventsFirst(t *testing.T) {
 	if _, ok := e.World.Marches[id]; ok {
 		t.Fatal("due march was not applied")
 	}
-	if v2.StationedInfantry != 1 {
-		t.Fatalf("defender has %d infantry, want 1 trained after the battle", v2.StationedInfantry)
+	if v2.Units["militia"] != 1 {
+		t.Fatalf("defender has %d militia, want 1 trained after the battle", v2.Units["militia"])
 	}
 }

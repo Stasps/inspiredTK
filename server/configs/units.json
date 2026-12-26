@@ -1,14 +1,141 @@
 {
+  "balanceNote": "PLACEHOLDER: характеристики и стоимости юнитов ранней альфы (7 Commonwealth и 5 Marauders из documentation/entity-ids.md). Параметры militia сохранены для совместимости существующих тестов.",
   "units": [
     {
       "id": "militia",
+      "faction": "commonwealth",
       "attack": 10,
       "defense": 10,
       "speedCellsPerHour": 6,
       "carryCapacity": 50,
+      "upkeep": 1,
       "cost": { "concrete": 100, "metal": 50 },
       "trainSeconds": 30,
-      "slots": 1
+      "trainBuilding": "barracks",
+      "requiredLevel": 1
+    },
+    {
+      "id": "guard",
+      "faction": "commonwealth",
+      "attack": 6,
+      "defense": 22,
+      "speedCellsPerHour": 7,
+      "carryCapacity": 35,
+      "upkeep": 1,
+      "cost": { "concrete": 85, "plastic": 100, "metal": 50 },
+      "trainSeconds": 35,
+      "trainBuilding": "barracks",
+      "requiredLevel": 1
+    },
+    {
+      "id": "rifleman",
+      "faction": "commonwealth",
+      "attack": 25,
+      "defense": 14,
+      "speedCellsPerHour": 6,
+      "carryCapacity": 45,
+      "upkeep": 1,
+      "cost": { "concrete": 95, "plastic": 60, "metal": 140 },
+      "trainSeconds": 45,
+      "trainBuilding": "barracks",
+      "requiredLevel": 3
+    },
+    {
+      "id": "tracker",
+      "faction": "commonwealth",
+      "attack": 0,
+      "defense": 8,
+      "speedCellsPerHour": 16,
+      "carryCapacity": 0,
+      "upkeep": 2,
+      "cost": { "concrete": 140, "plastic": 110, "metal": 20 },
+      "trainSeconds": 40,
+      "trainBuilding": "barracks",
+      "requiredLevel": 3
+    },
+    {
+      "id": "biker",
+      "faction": "commonwealth",
+      "attack": 35,
+      "defense": 15,
+      "speedCellsPerHour": 18,
+      "carryCapacity": 75,
+      "upkeep": 2,
+      "cost": { "concrete": 200, "plastic": 280, "metal": 130 },
+      "trainSeconds": 60,
+      "trainBuilding": "motor_depot",
+      "requiredLevel": 1
+    },
+    {
+      "id": "truck",
+      "faction": "commonwealth",
+      "attack": 20,
+      "defense": 25,
+      "speedCellsPerHour": 4,
+      "carryCapacity": 0,
+      "upkeep": 3,
+      "cost": { "concrete": 750, "plastic": 370, "metal": 220 },
+      "trainSeconds": 120,
+      "trainBuilding": "workshop",
+      "requiredLevel": 1
+    },
+    {
+      "id": "demolisher",
+      "faction": "commonwealth",
+      "attack": 28,
+      "defense": 15,
+      "speedCellsPerHour": 3,
+      "carryCapacity": 0,
+      "upkeep": 6,
+      "cost": { "concrete": 590, "plastic": 1200, "metal": 400 },
+      "trainSeconds": 180,
+      "trainBuilding": "workshop",
+      "requiredLevel": 3
+    },
+    {
+      "id": "raider",
+      "faction": "marauders",
+      "attack": 10,
+      "defense": 8,
+      "speedCellsPerHour": 7,
+      "carryCapacity": 45,
+      "upkeep": 1
+    },
+    {
+      "id": "poacher",
+      "faction": "marauders",
+      "attack": 6,
+      "defense": 18,
+      "speedCellsPerHour": 7,
+      "carryCapacity": 40,
+      "upkeep": 1
+    },
+    {
+      "id": "brute",
+      "faction": "marauders",
+      "attack": 24,
+      "defense": 14,
+      "speedCellsPerHour": 6,
+      "carryCapacity": 50,
+      "upkeep": 1
+    },
+    {
+      "id": "rider",
+      "faction": "marauders",
+      "attack": 32,
+      "defense": 16,
+      "speedCellsPerHour": 14,
+      "carryCapacity": 80,
+      "upkeep": 2
+    },
+    {
+      "id": "gang_leader",
+      "faction": "marauders",
+      "attack": 50,
+      "defense": 30,
+      "speedCellsPerHour": 10,
+      "carryCapacity": 70,
+      "upkeep": 3
     }
   ]
 }

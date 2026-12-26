@@ -44,13 +44,6 @@ func (e *Engine) HasPlayer(playerID string) bool {
 // поселением несут data.settlementId; владение проверяет движок. Команда,
 // закончившаяся ошибкой, тоже может изменить мир (досчёт ресурсов перед
 // проверкой), поэтому в журнал пишутся и неудачные команды.
-// Parameters:
-//   - playerID: игрок, от которого команда
-//   - name: имя команды (IsWorldCommand)
-//   - data: параметры как пришли от клиента (числа JSON - float64)
-//   - now: серверное время команды
-//
-// Returns: ошибка команды.
 func (e *Engine) ApplyCommand(playerID, name string, data map[string]any, now int64) error {
 	settlementID := func() (string, error) {
 		id, ok := data["settlementId"].(string)
@@ -130,17 +123,11 @@ func (e *Engine) ApplyCommand(playerID, name string, data map[string]any, now in
 		if !ok {
 			return fmt.Errorf("send_march: invalid toY parameter")
 		}
-		count, ok := ToInt64(data["count"])
-		if !ok || count <= 0 {
-			return fmt.Errorf("send_march: invalid count parameter")
+		units, err := parseMarchUnits(data)
+		if err != nil {
+			return err
 		}
-		if rawUnit, exists := data["unit"]; exists && rawUnit != nil {
-			unit, ok := rawUnit.(string)
-			if !ok || (unit != "" && unit != "militia") {
-				return fmt.Errorf("send_march: invalid unit parameter")
-			}
-		}
-		_, err = e.SendMarch(playerID, sid, domain.MarchType(marchType), int(toX), int(toY), int(count), now)
+		_, err = e.SendMarchUnits(playerID, sid, domain.MarchType(marchType), int(toX), int(toY), units, now)
 		return err
 	case "cancel_march":
 		marchID, ok := data["marchId"].(string)
@@ -172,11 +159,45 @@ func (e *Engine) ApplyCommand(playerID, name string, data map[string]any, now in
 	}
 }
 
-// ReplayRecord повторяет запись журнала команд при восстановлении: сначала
-// события планировщика до времени записи, затем сама команда в то же время,
-// как в живом цикле сервера.
-// Returns: ошибка команды. Для повтора это не сбой: команда так же
-// закончилась ошибкой и в живом мире.
+func parseMarchUnits(data map[string]any) (map[string]int, error) {
+	if rawUnits, exists := data["units"]; exists && rawUnits != nil {
+		m, ok := rawUnits.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("send_march: invalid units parameter")
+		}
+		units := make(map[string]int, len(m))
+		for uType, rawCount := range m {
+			c, ok := ToInt64(rawCount)
+			if !ok || c < 0 {
+				return nil, fmt.Errorf("send_march: invalid count for unit %q", uType)
+			}
+			if c > 0 {
+				units[uType] = int(c)
+			}
+		}
+		if len(units) == 0 {
+			return nil, fmt.Errorf("send_march: invalid units parameter")
+		}
+		return units, nil
+	}
+	count, ok := ToInt64(data["count"])
+	if !ok || count <= 0 {
+		return nil, fmt.Errorf("send_march: invalid count parameter")
+	}
+	unitType := "militia"
+	if rawUnit, exists := data["unit"]; exists && rawUnit != nil {
+		u, ok := rawUnit.(string)
+		if !ok {
+			return nil, fmt.Errorf("send_march: invalid unit parameter")
+		}
+		if u != "" {
+			unitType = u
+		}
+	}
+	return map[string]int{unitType: int(count)}, nil
+}
+
+// ReplayRecord повторяет запись журнала команд при восстановлении.
 func (e *Engine) ReplayRecord(r persistence.JournalRecord) error {
 	e.Advance(r.At)
 	if r.Cmd == CmdJoinPlayer {

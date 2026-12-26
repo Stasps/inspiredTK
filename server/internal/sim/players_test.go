@@ -92,7 +92,7 @@ func TestCommandsRejectForeignSettlement(t *testing.T) {
 	if err := e.InstantComplete("p1", foreign.ID, testT0); err == nil {
 		t.Fatal("finish_now in a foreign settlement accepted")
 	}
-	if foreign.BuildJob != nil || foreign.TrainQueueRemaining != 0 || foreign.ResourcesMilli["concrete"] != concreteBefore {
+	if foreign.BuildJob != nil || trainQueueRemaining(foreign.TrainQueue) != 0 || foreign.ResourcesMilli["concrete"] != concreteBefore {
 		t.Fatalf("foreign settlement changed: %+v", foreign)
 	}
 
@@ -109,11 +109,14 @@ func TestPlayerStateUsesOwnSettlement(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	newPlayerSettlement(t, e, "p1", 10, 10, testT0)
 	v2 := newPlayerSettlement(t, e, "p2", -10, -10, testT0)
-	v2.StationedInfantry = 7
+	v2.Units = map[string]int{"militia": 7}
 
 	st := e.PlayerState("p2", testT0)
-	if len(st.Settlements) != 1 || st.Settlements[0].ID != v2.ID || st.Settlements[0].StationedInfantry != 7 {
-		t.Fatalf("p2 state settlements %+v, want only own %s with 7 infantry", st.Settlements, v2.ID)
+	if len(st.Settlements) != 1 || st.Settlements[0].ID != v2.ID || st.Settlements[0].Units["militia"] != 7 {
+		t.Fatalf("p2 state settlements %+v, want only own %s with 7 militia", st.Settlements, v2.ID)
+	}
+	if st.Settlements[0].Name != "Settlement of Player p2" {
+		t.Fatalf("unexpected settlement name %q", st.Settlements[0].Name)
 	}
 	if st := e.PlayerState("nobody", testT0); len(st.Settlements) != 0 || len(st.Marches) != 0 {
 		t.Fatalf("unknown player got state %+v", st)
@@ -160,7 +163,7 @@ func TestPlayerStateIsSnapshot(t *testing.T) {
 	}
 	v.ResourcesMilli["concrete"] += 5000
 	v.BuildJob.TargetLevel = 99
-	v.StationedInfantry = 42
+	v.Units = map[string]int{"militia": 42}
 	after, err := json.Marshal(st)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)

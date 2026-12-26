@@ -32,12 +32,11 @@ func placeCamp(t *testing.T, e *Engine, x, y, army int) *domain.Camp {
 	return camp
 }
 
-// prepareWarSettlement - поселение с 20 пехотинцами и запасом еды.
+// prepareWarSettlement - поселение с 20 ополченцами и запасом еды.
 func prepareWarSettlement(t *testing.T, e *Engine, x, y int, now int64) *domain.Settlement {
 	t.Helper()
 	v := newPlayerSettlement(t, e, "p1", x, y, now)
-	v.StationedInfantry = 20
-	// Ровно под вместимость продовольственного склада (1000 ед. из конфига).
+	v.Units = map[string]int{"militia": 20}
 	v.ResourcesMilli["food"] = 1_000_000
 	return v
 }
@@ -79,7 +78,7 @@ func TestMarchProvisionTiersAndTravelTime(t *testing.T) {
 				}
 			}
 			delete(e.World.Marches, id)
-			v.StationedInfantry = 20
+			v.Units = map[string]int{"militia": 20}
 			v.ResourcesMilli["food"] = 2_000_000
 		})
 	}
@@ -94,8 +93,8 @@ func TestCancelMarchRefundsProvisionAndReturnsTroops(t *testing.T) {
 	if err != nil {
 		t.Fatalf("send march: %v", err)
 	}
-	if v.StationedInfantry != 15 {
-		t.Fatalf("stationed after send: %d", v.StationedInfantry)
+	if v.Units["militia"] != 15 {
+		t.Fatalf("stationed after send: %d", v.Units["militia"])
 	}
 	foodBefore := v.ResourcesMilli["food"]
 	if err := e.CancelMarch("p1", id, testT0+100); err != nil {
@@ -104,16 +103,18 @@ func TestCancelMarchRefundsProvisionAndReturnsTroops(t *testing.T) {
 	if _, ok := e.World.Marches[id]; ok {
 		t.Fatalf("cancelled march still present")
 	}
-	if v.ResourcesMilli["food"] != foodBefore+50_000 {
-		t.Fatalf("provision not refunded: food %d", v.ResourcesMilli["food"])
+	// За 100 с стоявшие дома 15 ополченцев съели floor(15000*100/3600) = 416 милли-единиц еды.
+	upkeep := int64(15_000) * 100 / 3600
+	wantFood := foodBefore - upkeep + 50_000
+	if v.ResourcesMilli["food"] != wantFood {
+		t.Fatalf("provision not refunded properly: food got %d, want %d", v.ResourcesMilli["food"], wantFood)
 	}
-	// Обратный марш: дойдёт за столько же, сколько прошёл до отмены.
 	if len(e.World.Marches) != 1 {
 		t.Fatalf("want 1 return march, got %d", len(e.World.Marches))
 	}
 	e.Advance(testT0 + 200)
-	if v.StationedInfantry != 20 {
-		t.Fatalf("troops did not return: %d", v.StationedInfantry)
+	if v.Units["militia"] != 20 {
+		t.Fatalf("troops did not return: %d", v.Units["militia"])
 	}
 }
 
@@ -128,8 +129,6 @@ func TestCampBattleVictoryLootAndReturn(t *testing.T) {
 	}
 	arrive := e.World.Marches[id].ArriveUnix
 	e.Advance(arrive)
-	// Атака 10x10=100 vs защита 3x10x1.5=45: лагерь уничтожен,
-	// потери атакующего floor(10*45/100) = 4.
 	if camp.Infantry != 0 {
 		t.Fatalf("camp must be wiped: %d", camp.Infantry)
 	}
@@ -140,13 +139,13 @@ func TestCampBattleVictoryLootAndReturn(t *testing.T) {
 		t.Fatalf("want return march with survivors, got %d marches", len(e.World.Marches))
 	}
 	for _, m := range e.World.Marches {
-		if m.Type != domain.MarchReturn || m.Infantry != 6 {
+		if m.Type != domain.MarchReturn || m.TotalUnits() != 6 {
 			t.Fatalf("return march: %+v", m)
 		}
 		e.Advance(m.ArriveUnix)
 	}
-	if v.StationedInfantry != 16 {
-		t.Fatalf("survivors must return home: %d", v.StationedInfantry)
+	if v.Units["militia"] != 16 {
+		t.Fatalf("survivors must return home: %d", v.Units["militia"])
 	}
 	if v.ResourcesMilli["concrete"] != 500_000+300_000 {
 		t.Fatalf("loot must reach settlement storage: %d", v.ResourcesMilli["concrete"])
@@ -160,12 +159,12 @@ func TestMarchFailsWithoutTroopsOrFood(t *testing.T) {
 	if _, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 6, 8, 1, testT0); err == nil {
 		t.Fatalf("march without troops must fail")
 	}
-	v.StationedInfantry = 5
+	v.Units = map[string]int{"militia": 5}
 	v.ResourcesMilli["food"] = 0
 	if _, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 6, 8, 1, testT0); err == nil {
 		t.Fatalf("march without provisions must fail")
 	}
-	if v.StationedInfantry != 5 {
+	if v.Units["militia"] != 5 {
 		t.Fatalf("failed march must not move troops")
 	}
 }
@@ -174,14 +173,11 @@ func TestSimultaneousSpendsDoNotDoubleCharge(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 0, 0, testT0)
 	v.Buildings = map[string]int{"hq": 1, "barracks": 1}
-	// Бетона хватает либо на тренировку (100), либо на дробилку (40), но не на дюп:
-	// ровно 100 бетона, металла на одного ополченца.
 	v.ResourcesMilli = map[string]int64{"concrete": 100_000, "plastic": 10_000, "metal": 50_000, "food": 500_000}
 
 	if err := e.StartTraining("p1", v.ID, 1, testT0); err != nil {
 		t.Fatalf("training: %v", err)
 	}
-	// Дробилка больше не должна построиться: бетон уже потрачен.
 	if err := e.StartConstruction("p1", v.ID, "rubble_crusher", testT0); err == nil {
 		t.Fatalf("construction must fail: concrete already spent on training")
 	}
@@ -196,7 +192,6 @@ func TestSimultaneousSpendsDoNotDoubleCharge(t *testing.T) {
 func TestCampLootLimitedByCarryCapacity(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := prepareWarSettlement(t, e, 0, 0, testT0)
-	// Лагерь без защиты с большим запасом двух ресурсов: 4 ополченца унесут 4 * 50 = 200 ед.
 	camp := placeCamp(t, e, 6, 8, 0)
 	camp.StockMilli = map[string]int64{
 		"concrete": 300_000,
@@ -208,7 +203,6 @@ func TestCampLootLimitedByCarryCapacity(t *testing.T) {
 	}
 	arrive := e.World.Marches[id].ArriveUnix
 	e.Advance(arrive)
-	// Из 400 (300 concrete + 100 metal) грузоподъёмность 200 забирает половину: 150 concrete, 50 metal.
 	if camp.StockMilli["concrete"] != 150_000 || camp.StockMilli["metal"] != 50_000 {
 		t.Fatalf("unexpected camp remainder: %+v", camp.StockMilli)
 	}
@@ -230,7 +224,6 @@ func TestCampLootLimitedByCarryCapacity(t *testing.T) {
 		t.Fatalf("metal loot mismatch: %d", v.ResourcesMilli["metal"]-metalBefore)
 	}
 
-	// Проверка детерминированного распределения остатка на неделимой сумме.
 	stock := map[string]int64{"a": 1, "b": 1, "c": 1}
 	got := takeLoot(stock, 2)
 	if got["a"] != 1 || got["b"] != 1 || got["c"] != 0 {
@@ -238,6 +231,63 @@ func TestCampLootLimitedByCarryCapacity(t *testing.T) {
 	}
 	if len(stock) != 1 || stock["c"] != 1 {
 		t.Fatalf("unexpected stock after split: %+v", stock)
+	}
+}
+
+func TestPvPLootLimitedByCarryCapacityAndReported(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	attacker := newPlayerSettlement(t, e, "p1", 0, 0, testT0)
+	defender := newPlayerSettlement(t, e, "p2", 3, 4, testT0)
+
+	// Атакующий отправляет 2 байкера (грузоподъёмность 2 * 75 = 150 ед.).
+	attacker.Units = map[string]int{"biker": 2}
+	attacker.ResourcesMilli["food"] = 500_000
+	attacker.ResourcesMilli["concrete"] = 0
+	attacker.ResourcesMilli["plastic"] = 0
+	attacker.ResourcesMilli["metal"] = 0
+
+	defender.ResourcesMilli = map[string]int64{
+		"concrete": 200_000,
+		"plastic":  100_000,
+		"metal":    0,
+		"food":     0,
+	}
+
+	id, err := e.SendMarchUnits("p1", attacker.ID, domain.MarchAttack, 3, 4, map[string]int{"biker": 2}, testT0)
+	if err != nil {
+		t.Fatalf("send pvp raid: %v", err)
+	}
+	arrive := e.World.Marches[id].ArriveUnix
+	e.Advance(arrive)
+
+	// Из 300 ед. (200 concrete + 100 plastic) грузоподъёмность 150 уносит половину.
+	if defender.ResourcesMilli["concrete"] != 100_000 || defender.ResourcesMilli["plastic"] != 50_000 {
+		t.Fatalf("unexpected defender remainder: %+v", defender.ResourcesMilli)
+	}
+	if _, ok := defender.ResourcesMilli["metal"]; !ok {
+		t.Fatal("defender resource map lost zero-value metal key")
+	}
+	atkRep := e.PlayerState("p1", arrive).Reports[0]
+	defRep := e.PlayerState("p2", arrive).Reports[0]
+	if atkRep.LootMilli["concrete"] != 100_000 || atkRep.LootMilli["plastic"] != 50_000 {
+		t.Fatalf("attacker report loot mismatch: %+v", atkRep.LootMilli)
+	}
+	if defRep.LootMilli["concrete"] != 100_000 || defRep.LootMilli["plastic"] != 50_000 {
+		t.Fatalf("defender report loot mismatch: %+v", defRep.LootMilli)
+	}
+	if atkRep.AttackerLabel != "Settlement of Player p1" || atkRep.DefenderLabel != "Settlement of Player p2" {
+		t.Fatalf("report labels must use settlement names: atk=%q def=%q", atkRep.AttackerLabel, atkRep.DefenderLabel)
+	}
+
+	// Дожидаемся возврата отряда домой и проверяем доставку добычи.
+	for _, m := range e.World.Marches {
+		e.Advance(m.ArriveUnix)
+	}
+	if attacker.ResourcesMilli["concrete"] != 100_000 || attacker.ResourcesMilli["plastic"] != 50_000 {
+		t.Fatalf("loot not delivered to attacker: %+v", attacker.ResourcesMilli)
+	}
+	if attacker.Units["biker"] != 2 {
+		t.Fatalf("bikers did not return: %+v", attacker.Units)
 	}
 }
 
@@ -260,7 +310,7 @@ func TestReinforceSettlementAndRejectInvalidTargets(t *testing.T) {
 	arrive := e.World.Marches[id].ArriveUnix
 	e.TakeTouched()
 	e.Advance(arrive)
-	if v2.Reinforcements[v1.ID] != 5 {
+	if v2.Reinforcements[v1.ID]["militia"] != 5 {
 		t.Fatalf("reinforcement not stationed: %+v", v2.Reinforcements)
 	}
 	touched := e.TakeTouched()
@@ -268,11 +318,14 @@ func TestReinforceSettlementAndRejectInvalidTargets(t *testing.T) {
 		t.Fatalf("expected both p1 and p2 touched, got %v", touched)
 	}
 	st1 := e.PlayerState("p1", arrive)
-	if len(st1.Settlements[0].ReinforcementsAway) != 1 || st1.Settlements[0].ReinforcementsAway[0].SettlementID != v2.ID || st1.Settlements[0].ReinforcementsAway[0].Infantry != 5 {
+	if len(st1.Settlements[0].ReinforcementsAway) != 1 || st1.Settlements[0].ReinforcementsAway[0].SettlementID != v2.ID || st1.Settlements[0].ReinforcementsAway[0].TotalUnits != 5 {
 		t.Fatalf("unexpected ReinforcementsAway: %+v", st1.Settlements[0].ReinforcementsAway)
 	}
+	if st1.Settlements[0].ReinforcementsAway[0].SettlementName != "Settlement of Player p2" {
+		t.Fatalf("unexpected settlementName: %q", st1.Settlements[0].ReinforcementsAway[0].SettlementName)
+	}
 	st2 := e.PlayerState("p2", arrive)
-	if len(st2.Settlements[0].ReinforcementsHere) != 1 || st2.Settlements[0].ReinforcementsHere[0].SettlementID != v1.ID || st2.Settlements[0].ReinforcementsHere[0].Infantry != 5 {
+	if len(st2.Settlements[0].ReinforcementsHere) != 1 || st2.Settlements[0].ReinforcementsHere[0].SettlementID != v1.ID || st2.Settlements[0].ReinforcementsHere[0].TotalUnits != 5 {
 		t.Fatalf("unexpected ReinforcementsHere: %+v", st2.Settlements[0].ReinforcementsHere)
 	}
 }
@@ -283,16 +336,14 @@ func TestBattleWithReinforcementsAndLossDistribution(t *testing.T) {
 	ally1 := newPlayerSettlement(t, e, "p2", 3, 0, testT0)
 	ally2 := newPlayerSettlement(t, e, "p3", 0, 3, testT0)
 	attacker := newPlayerSettlement(t, e, "p4", 6, 8, testT0)
-	attacker.StationedInfantry = 20
+	attacker.Units = map[string]int{"militia": 20}
 	attacker.ResourcesMilli["food"] = 1_000_000
 
-	host.StationedInfantry = 6
-	host.Reinforcements = map[string]int{ally1.ID: 4, ally2.ID: 2}
-	// Суммарная оборона: 12. Атака 6 ополченцев: atk = 60, def = 12*10*1.5 = 180.
-	// Оборона побеждает, потери обороны = floor(12*60/180) = 4.
-	// Пропорционально: host 6*4/12=2, ally1 4*4/12=1 (ост. 1/3), ally2 2*4/12=0 (ост. 2/3).
-	// Остаток 1 отдаётся host (по порядку: сначала host, затем sortedKeys):
-	// итоговые потери host=3, ally1=1, ally2=0.
+	host.Units = map[string]int{"militia": 6}
+	host.Reinforcements = map[string]map[string]int{
+		ally1.ID: {"militia": 4},
+		ally2.ID: {"militia": 2},
+	}
 	id, err := e.SendMarch("p4", attacker.ID, domain.MarchAttack, 0, 0, 6, testT0)
 	if err != nil {
 		t.Fatalf("send attack: %v", err)
@@ -300,10 +351,10 @@ func TestBattleWithReinforcementsAndLossDistribution(t *testing.T) {
 	arrive := e.World.Marches[id].ArriveUnix
 	e.TakeTouched()
 	e.Advance(arrive)
-	if host.StationedInfantry != 3 {
-		t.Fatalf("host stationed: got %d, want 3", host.StationedInfantry)
+	if host.Units["militia"] != 3 {
+		t.Fatalf("host stationed: got %d, want 3", host.Units["militia"])
 	}
-	if host.Reinforcements[ally1.ID] != 3 || host.Reinforcements[ally2.ID] != 2 {
+	if host.Reinforcements[ally1.ID]["militia"] != 3 || host.Reinforcements[ally2.ID]["militia"] != 2 {
 		t.Fatalf("unexpected reinforcements after battle: %+v", host.Reinforcements)
 	}
 	touched := e.TakeTouched()
@@ -317,8 +368,7 @@ func TestBattleWithReinforcementsAndLossDistribution(t *testing.T) {
 		}
 	}
 
-	// Вторая атака: 20 против 8 -> оборона полностью уничтожена, Reinforcements очищено.
-	attacker.StationedInfantry = 20
+	attacker.Units = map[string]int{"militia": 20}
 	attacker.ResourcesMilli["food"] = 1_000_000
 	id2, err := e.SendMarch("p4", attacker.ID, domain.MarchAttack, 0, 0, 20, arrive)
 	if err != nil {
@@ -327,8 +377,8 @@ func TestBattleWithReinforcementsAndLossDistribution(t *testing.T) {
 	arrive2 := e.World.Marches[id2].ArriveUnix
 	e.TakeTouched()
 	e.Advance(arrive2)
-	if host.StationedInfantry != 0 || len(host.Reinforcements) != 0 {
-		t.Fatalf("defense must be wiped: host=%d reinf=%+v", host.StationedInfantry, host.Reinforcements)
+	if totalUnits(host.Units) != 0 || len(host.Reinforcements) != 0 {
+		t.Fatalf("defense must be wiped: host=%+v reinf=%+v", host.Units, host.Reinforcements)
 	}
 	touched2 := e.TakeTouched()
 	if len(touched2) != 4 {
@@ -340,21 +390,18 @@ func TestRecallReinforcementByOwnerAndHost(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v1 := newPlayerSettlement(t, e, "p1", 0, 0, testT0)
 	v2 := newPlayerSettlement(t, e, "p2", 3, 4, testT0)
-	v2.Reinforcements = map[string]int{v1.ID: 10}
+	v2.Reinforcements = map[string]map[string]int{v1.ID: {"militia": 10}}
 
-	// Посторонний не может отозвать.
 	if _, err := e.RecallReinforcement("p3", v2.ID, v1.ID, 5, testT0); err == nil {
 		t.Fatal("stranger must not recall reinforcements")
 	}
-	// Владелец отзывает часть.
 	m1, err := e.RecallReinforcement("p1", v2.ID, v1.ID, 4, testT0)
 	if err != nil {
 		t.Fatalf("owner partial recall: %v", err)
 	}
-	if v2.Reinforcements[v1.ID] != 6 {
-		t.Fatalf("remaining reinforcements: got %d, want 6", v2.Reinforcements[v1.ID])
+	if v2.Reinforcements[v1.ID]["militia"] != 6 {
+		t.Fatalf("remaining reinforcements: got %d, want 6", v2.Reinforcements[v1.ID]["militia"])
 	}
-	// Хозяин возвращает оставшихся (count=0 означает всех).
 	m2, err := e.RecallReinforcement("p2", v2.ID, v1.ID, 0, testT0)
 	if err != nil {
 		t.Fatalf("host full recall: %v", err)
@@ -364,14 +411,15 @@ func TestRecallReinforcementByOwnerAndHost(t *testing.T) {
 	}
 	arrive := max(e.World.Marches[m1].ArriveUnix, e.World.Marches[m2].ArriveUnix)
 	e.Advance(arrive)
-	if v1.StationedInfantry != 10 {
-		t.Fatalf("recalled troops did not arrive home: got %d, want 10", v1.StationedInfantry)
+	if v1.Units["militia"] != 10 {
+		t.Fatalf("recalled troops did not arrive home: got %d, want 10", v1.Units["militia"])
 	}
 }
 
 func TestApplyCommandMarches(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v1 := prepareWarSettlement(t, e, 0, 0, testT0)
+	v1.Units["biker"] = 2
 	v2 := newPlayerSettlement(t, e, "p2", 3, 4, testT0)
 	placeCamp(t, e, 6, 8, 1)
 
@@ -390,10 +438,10 @@ func TestApplyCommandMarches(t *testing.T) {
 		"type":         "attack",
 		"toX":          6.0,
 		"toY":          8.0,
-		"unit":         "militia",
-		"count":        3.0,
+		"unit":         "biker",
+		"count":        1.0,
 	}, testT0); err != nil {
-		t.Fatalf("send_march attack: %v", err)
+		t.Fatalf("send_march biker attack: %v", err)
 	}
 	var attackID string
 	for id := range e.World.Marches {
@@ -420,7 +468,7 @@ func TestApplyCommandMarches(t *testing.T) {
 		}
 	}
 	e.Advance(reinfArrive)
-	if v2.Reinforcements[v1.ID] != 4 {
+	if v2.Reinforcements[v1.ID]["militia"] != 4 {
 		t.Fatalf("reinforcement did not arrive: %+v", v2.Reinforcements)
 	}
 	if err := e.ApplyCommand("p2", "recall_reinforcement", map[string]any{
@@ -447,7 +495,6 @@ func TestBattleReportsCamp(t *testing.T) {
 	c := placeCamp(t, e, 3, 4, 2)
 	c.StockMilli = map[string]int64{"concrete": 150_000, "metal": 100_000}
 
-	// Победа с добычей.
 	id1, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 3, 4, 10, testT0)
 	if err != nil {
 		t.Fatalf("send win attack: %v", err)
@@ -463,7 +510,7 @@ func TestBattleReportsCamp(t *testing.T) {
 	if winRep.Role != domain.ReportRoleAttacker || !winRep.AttackerWon {
 		t.Fatalf("unexpected win report: %+v", winRep)
 	}
-	if winRep.AttackerLabel != v.ID || winRep.DefenderLabel != c.ID {
+	if winRep.AttackerLabel != "Settlement of Player p1" || winRep.DefenderLabel != c.ID {
 		t.Fatalf("unexpected labels: %+v", winRep)
 	}
 	if winRep.AttackerSent != 10 || winRep.DefenderTotal != 2 || winRep.DefenderLosses != 2 {
@@ -473,7 +520,6 @@ func TestBattleReportsCamp(t *testing.T) {
 		t.Fatalf("unexpected loot in win report: %+v", winRep.LootMilli)
 	}
 
-	// Поражение без добычи.
 	c.Infantry = 20
 	c.StockMilli = map[string]int64{"concrete": 200_000}
 	id2, err := e.SendMarch("p1", v.ID, domain.MarchAttack, 3, 4, 1, arrive1+1)
@@ -487,7 +533,6 @@ func TestBattleReportsCamp(t *testing.T) {
 	if len(st.Reports) != 2 {
 		t.Fatalf("expected 2 reports in state, got %d", len(st.Reports))
 	}
-	// Новые сверху.
 	loseRep := st.Reports[0]
 	if loseRep.AttackerWon || len(loseRep.LootMilli) != 0 {
 		t.Fatalf("expected loss report without loot, got %+v", loseRep)
@@ -495,7 +540,6 @@ func TestBattleReportsCamp(t *testing.T) {
 	if st.Reports[1].ID != winRep.ID {
 		t.Fatalf("expected older win report second, got %s then %s", st.Reports[0].ID, st.Reports[1].ID)
 	}
-	// Мутация LootMilli в снимке не должна менять мир.
 	st.Reports[1].LootMilli["concrete"] = 0
 	if e.World.Players["p1"].Reports[0].LootMilli["concrete"] != 150_000 {
 		t.Fatal("mutating PlayerState report loot changed world state")
@@ -507,10 +551,10 @@ func TestBattleReportsPvPAndReinforcements(t *testing.T) {
 	host := newPlayerSettlement(t, e, "p1", 0, 0, testT0)
 	ally := newPlayerSettlement(t, e, "p2", 3, 0, testT0)
 	attacker := newPlayerSettlement(t, e, "p3", 6, 8, testT0)
-	attacker.StationedInfantry = 10
+	attacker.Units = map[string]int{"militia": 10}
 	attacker.ResourcesMilli["food"] = 1_000_000
-	host.StationedInfantry = 6
-	host.Reinforcements = map[string]int{ally.ID: 6}
+	host.Units = map[string]int{"militia": 6}
+	host.Reinforcements = map[string]map[string]int{ally.ID: {"militia": 6}}
 
 	id, err := e.SendMarch("p3", attacker.ID, domain.MarchAttack, 0, 0, 6, testT0)
 	if err != nil {
@@ -531,7 +575,6 @@ func TestBattleReportsPvPAndReinforcements(t *testing.T) {
 	if len(reinfRep) != 1 || reinfRep[0].Role != domain.ReportRoleReinforcement {
 		t.Fatalf("reinforcement report mismatch: %+v", reinfRep)
 	}
-	// atk=60, def=12*10*1.5=180 -> totalDefLoss=4, host=2, ally=2.
 	if reinfRep[0].OwnBefore != 6 || reinfRep[0].OwnLosses != 2 {
 		t.Fatalf("unexpected reinforcement own stats: %+v", reinfRep[0])
 	}
@@ -548,8 +591,8 @@ func TestBattleReportsMarauderAttack(t *testing.T) {
 	host := newPlayerSettlement(t, e, "p1", 0, 0, testT0)
 	ally := newPlayerSettlement(t, e, "p2", 3, 0, testT0)
 	c := placeCamp(t, e, 5, 5, 8)
-	host.StationedInfantry = 10
-	host.Reinforcements = map[string]int{ally.ID: 5}
+	host.Units = map[string]int{"militia": 10}
+	host.Reinforcements = map[string]map[string]int{ally.ID: {"militia": 5}}
 
 	m := &domain.March{
 		ID:                 e.newID("m"),
@@ -606,12 +649,10 @@ func TestSendMarchForbidsNPCReinforce(t *testing.T) {
 	v := prepareWarSettlement(t, e, 0, 0, testT0)
 	placeCamp(t, e, 3, 4, 2)
 
-	// Подкрепление в лагерь мародёров запрещено.
 	if _, err := e.SendMarch("p1", v.ID, domain.MarchReinforce, 3, 4, 1, testT0); err == nil {
 		t.Fatal("reinforcing a marauder camp must fail")
 	}
 
-	// Подкрепление в NPC-поселение (без владельца-игрока) запрещено.
 	npc := &domain.Settlement{
 		ID:              "npc1",
 		PlayerID:        "",

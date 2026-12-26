@@ -12,15 +12,10 @@ import (
 )
 
 // SkipTime advances server time by shifting all world timers backward.
-// Used for debug time skip: construction, training, marches, and marauder
-// scheduler timers are shifted. Resource accrual is lazy (settle from
-// LastSettledUnix), so shifting LastSettledUnix also accrues resources
+// Used for debug time skip: construction, training, hunger, marches, and
+// marauder scheduler timers are shifted. Resource accrual is lazy (settle
+// from LastSettledUnix), so shifting LastSettledUnix also accrues resources
 // for the skipped period.
-//
-// Parameters:
-//   - seconds: number of seconds to skip forward
-//
-// Returns: error if debugMode is disabled or seconds is not positive.
 func (e *Engine) SkipTime(seconds int64) error {
 	if !e.Cfg.World.DebugMode {
 		return errors.New("skip_time is disabled: debugMode is off")
@@ -42,8 +37,18 @@ func (e *Engine) SkipTime(seconds int64) error {
 			v.BuildJob.StartUnix = shift(v.BuildJob.StartUnix)
 			v.BuildJob.FinishUnix = shift(v.BuildJob.FinishUnix)
 		}
-		if v.TrainQueueRemaining > 0 {
+		if len(v.TrainQueue) > 0 {
 			v.TrainNextFinishUnix = shift(v.TrainNextFinishUnix)
+		}
+		if v.HungryUntilUnix > 0 {
+			// Зажимаем минимум 1, чтобы активный статус голода не сбросился в 0.
+			v.HungryUntilUnix = shift(v.HungryUntilUnix)
+			if v.HungryUntilUnix == 0 {
+				v.HungryUntilUnix = 1
+			}
+		}
+		if v.HungerCheckUnix > 0 {
+			v.HungerCheckUnix = shift(v.HungerCheckUnix)
 		}
 	}
 	for _, m := range e.World.Marches {
@@ -65,33 +70,52 @@ func (e *Engine) SkipTime(seconds int64) error {
 }
 
 // BuildingInfo represents building state for client display. Cost is the next
-// level's cost; absent at max level. Whether the player can afford it is
-// checked by the client before sending and by the server on the command.
+// level's cost; absent at max level.
 type BuildingInfo struct {
-	ID       string           `json:"id"`
-	Level    int              `json:"level"`
-	MaxLevel int              `json:"max_level"`
-	Cost     map[string]int64 `json:"cost,omitempty"`
+	ID                      string           `json:"id"`
+	Level                   int              `json:"level"`
+	MaxLevel                int              `json:"max_level"`
+	Cost                    map[string]int64 `json:"cost,omitempty"`
+	Requires                map[string]int   `json:"requires,omitempty"`
+	ProductionResource      string           `json:"productionResource,omitempty"`
+	NextProductionPerHour   int64            `json:"nextProductionPerHour,omitempty"`
+	BonusResource           string           `json:"bonusResource,omitempty"`
+	NextBonusPerMille       int64            `json:"nextBonusPerMille,omitempty"`
+	StorageCategory         string           `json:"storageCategory,omitempty"`
+	NextCapacity            int64            `json:"nextCapacity,omitempty"`
+	NextBuildFactorPerMille int64            `json:"nextBuildFactorPerMille,omitempty"`
+	IsWall                  bool             `json:"isWall,omitempty"`
 }
 
 // AvailableBuildings returns all buildings from config with their settlement state.
 // Does not change the settlement.
-//
-// Parameters:
-//   - v: settlement, already projected to the read time (projectSettlement)
-//
-// Returns: slice of BuildingInfo for all buildings.
 func (e *Engine) AvailableBuildings(v *domain.Settlement) []BuildingInfo {
 	infos := make([]BuildingInfo, 0, len(e.Cfg.Buildings.Buildings))
 	for _, bc := range e.Cfg.Buildings.Buildings {
 		level := v.Buildings[bc.ID]
 		info := BuildingInfo{
-			ID:       bc.ID,
-			Level:    level,
-			MaxLevel: bc.MaxLevel,
+			ID:                 bc.ID,
+			Level:              level,
+			MaxLevel:           bc.MaxLevel,
+			ProductionResource: bc.ProductionResource,
+			BonusResource:      bc.BonusResource,
+			StorageCategory:    bc.StorageCategory,
+			IsWall:             bc.IsWall,
+		}
+		if len(bc.Requires) > 0 {
+			req := make(map[string]int, len(bc.Requires))
+			for k, val := range bc.Requires {
+				req[k] = val
+			}
+			info.Requires = req
 		}
 		if level < bc.MaxLevel {
-			info.Cost = bc.Levels[level].Cost
+			next := bc.Levels[level]
+			info.Cost = next.Cost
+			info.NextProductionPerHour = next.ProductionPerHour
+			info.NextBonusPerMille = next.ProductionBonusPerMille
+			info.NextCapacity = next.Capacity
+			info.NextBuildFactorPerMille = next.BuildFactorPerMille
 		}
 		infos = append(infos, info)
 	}
@@ -104,6 +128,7 @@ type MapCell struct {
 	Y     int    `json:"y"`
 	Type  string `json:"type"` // "settlement", "camp"
 	ID    string `json:"id,omitempty"`
+	Name  string `json:"name,omitempty"`
 	Owner string `json:"owner,omitempty"`
 }
 
@@ -122,12 +147,6 @@ type MapArea struct {
 }
 
 // GetMapArea возвращает снимок области карты, границы включительно.
-// Parameters:
-//   - x1, y1: левый верхний угол
-//   - x2, y2: правый нижний угол
-//
-// Returns: область или ошибка, если она перевёрнута, выходит за карту или
-// сторона больше MaxMapAreaSide.
 func (e *Engine) GetMapArea(x1, y1, x2, y2 int) (*MapArea, error) {
 	half := e.World.MapHalf()
 	if x1 > x2 || y1 > y2 {
@@ -149,6 +168,7 @@ func (e *Engine) GetMapArea(x1, y1, x2, y2 int) (*MapArea, error) {
 				mc.Type = "settlement"
 				mc.ID = c.SettlementID
 				if v, ok := e.World.Settlements[c.SettlementID]; ok {
+					mc.Name = e.settlementName(v)
 					mc.Owner = v.PlayerID
 				}
 			case c.CampID != "":
@@ -166,15 +186,6 @@ func (e *Engine) GetMapArea(x1, y1, x2, y2 int) (*MapArea, error) {
 // AddResources adds resources to settlement (debug command add_resources).
 // Amounts are in whole units (not milli). No storage capacity check.
 // Only available when debugMode is enabled.
-//
-// Parameters:
-//   - playerID: player issuing the command
-//   - settlementID: settlement identifier
-//   - amounts: map of resource ID to amount in whole units
-//   - now: server time of the command
-//
-// Returns: error if debugMode is off, settlement not found or not owned
-// by the player, or unknown resource (then nothing is added).
 func (e *Engine) AddResources(playerID, settlementID string, amounts map[string]int64, now int64) error {
 	if !e.Cfg.World.DebugMode {
 		return fmt.Errorf("add_resources is disabled: debugMode is off")
@@ -190,45 +201,16 @@ func (e *Engine) AddResources(playerID, settlementID string, amounts map[string]
 			return fmt.Errorf("unknown resource %q", resID)
 		}
 	}
-	e.settle(v, now)
+	e.advanceSettlement(v, now)
 	for resID, units := range amounts {
 		v.ResourcesMilli[resID] += units * util.MilliPerUnit
 	}
+	e.armHungerCheck(v, now)
 	e.touch(v.PlayerID)
 	return nil
 }
 
 // UpgradeBuilding queues building upgrade.
-// Level increases after construction time; finish_now (InstantComplete)
-// completes it immediately in test mode. Building key is config ID.
-//
-// Parameters:
-//   - playerID: player issuing the command
-//   - settlementID: settlement identifier
-//   - buildingID: building config ID
-//   - now: server time of the command
-//
-// Returns: error if settlement not found or not owned by the player, or
-// construction cannot start.
 func (e *Engine) UpgradeBuilding(playerID, settlementID, buildingID string, now int64) error {
 	return e.StartConstruction(playerID, settlementID, buildingID, now)
-}
-
-// TrainUnits trains units in barracks.
-// Units appear in garrison after each unit's training time.
-//
-// Parameters:
-//   - playerID: player issuing the command
-//   - settlementID: settlement identifier
-//   - unitType: unit config ID
-//   - count: number of units to train
-//   - now: server time of the command
-//
-// Returns: error if settlement not found or not owned by the player, unknown
-// unit, or training cannot start.
-func (e *Engine) TrainUnits(playerID, settlementID, unitType string, count int, now int64) error {
-	if _, ok := e.Cfg.UnitByID[unitType]; !ok {
-		return fmt.Errorf("unknown unit %q", unitType)
-	}
-	return e.StartTraining(playerID, settlementID, count, now)
 }

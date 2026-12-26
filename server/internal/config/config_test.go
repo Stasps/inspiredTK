@@ -13,12 +13,28 @@ func validConfig() *Config {
 		}},
 		Buildings: BuildingsFile{Buildings: []BuildingConfig{
 			{
+				ID: "hq", MaxLevel: 2,
+				Levels: []LevelConfig{
+					{Level: 1, Cost: map[string]int64{"concrete": 10}, BuildSeconds: 10, BuildFactorPerMille: 1000},
+					{Level: 2, Cost: map[string]int64{"concrete": 20}, BuildSeconds: 20, BuildFactorPerMille: 900},
+				},
+			},
+			{
 				ID: "rubble_crusher", MaxLevel: 1, ProductionResource: "concrete",
 				Levels: []LevelConfig{{Level: 1, Cost: map[string]int64{"concrete": 10}, BuildSeconds: 10, ProductionPerHour: 5}},
 			},
+			{
+				ID: "barracks", MaxLevel: 1, Requires: map[string]int{"hq": 1},
+				Levels: []LevelConfig{{Level: 1, Cost: map[string]int64{"concrete": 20}, BuildSeconds: 10}},
+			},
 		}},
 		Units: UnitsFile{Units: []UnitConfig{
-			{ID: "militia", Attack: 10, Defense: 10, SpeedCellsPerHour: 6, Cost: map[string]int64{"concrete": 100}, TrainSeconds: 30, Slots: 1},
+			{
+				ID: "militia", Faction: "commonwealth", Attack: 10, Defense: 10,
+				SpeedCellsPerHour: 6, CarryCapacity: 50, Upkeep: 1,
+				Cost: map[string]int64{"concrete": 100}, TrainSeconds: 30,
+				TrainBuilding: "barracks", RequiredLevel: 1,
+			},
 		}},
 		Combat: CombatFile{
 			DefenseModifierNoWallsPerMille:   1500,
@@ -31,28 +47,50 @@ func validConfig() *Config {
 			},
 		},
 		World: WorldFile{
-			MapSize:                      101,
-			CampCountMin:                 5,
-			CampCountMax:                 10,
-			CampArmyMin:                  10,
-			CampArmyMax:                  50,
-			MarauderAttackIntervalHours:  24,
-			SnapshotIntervalSeconds:      300,
-			SnapshotPath:                 "data/snapshot.json",
-			EventLogPath:                 "data/events.jsonl",
-			JournalPath:                  "data/journal.jsonl",
-			StartResources:               map[string]int64{"concrete": 500, "food": 500},
-			StorageCapacityFood:          1000,
-			StorageCapacityNonFood:       1000,
-			WindowHours:                  3,
-			WindowsPerPlayer:             2,
+			MapSize:                     101,
+			CampCountMin:                5,
+			CampCountMax:                10,
+			CampArmyMin:                 10,
+			CampArmyMax:                 50,
+			MarauderAttackIntervalHours: 24,
+			SnapshotIntervalSeconds:     300,
+			SnapshotPath:                "data/snapshot.json",
+			EventLogPath:                "data/events.jsonl",
+			JournalPath:                 "data/journal.jsonl",
+			StartResources:              map[string]int64{"concrete": 500, "food": 500},
+			StorageCapacityFood:         1000,
+			StorageCapacityNonFood:      1000,
+			WindowHours:                 3,
+			WindowsPerPlayer:            2,
 		},
 	}
 }
 
 func TestLoadShippedConfigs(t *testing.T) {
-	if _, err := Load("../../configs"); err != nil {
+	cfg, err := Load("../../configs")
+	if err != nil {
 		t.Fatalf("shipped configs must load: %v", err)
+	}
+	if len(cfg.Buildings.Buildings) != 17 {
+		t.Fatalf("expected 17 buildings, got %d", len(cfg.Buildings.Buildings))
+	}
+	if len(cfg.Units.Units) != 12 {
+		t.Fatalf("expected 12 units (7 commonwealth + 5 marauders), got %d", len(cfg.Units.Units))
+	}
+	maxCap := int64(0)
+	for _, b := range cfg.Buildings.Buildings {
+		if b.StorageCategory == "nonfood" {
+			maxCap = b.Levels[len(b.Levels)-1].Capacity
+		}
+	}
+	for _, b := range cfg.Buildings.Buildings {
+		for _, lvl := range b.Levels {
+			for res, amount := range lvl.Cost {
+				if cfg.ResourceByID[res].Category == "nonfood" && amount >= maxCap {
+					t.Fatalf("building %s level %d cost %s=%d exceeds max warehouse capacity %d", b.ID, lvl.Level, res, amount, maxCap)
+				}
+			}
+		}
 	}
 }
 
@@ -82,10 +120,71 @@ func TestValidateUnknownCostResource(t *testing.T) {
 
 func TestValidateBuildingLevelsSequential(t *testing.T) {
 	cfg := validConfig()
-	cfg.Buildings.Buildings[0].MaxLevel = 2
+	cfg.Buildings.Buildings[0].MaxLevel = 3
 	err := cfg.Validate()
 	if err == nil || !strings.Contains(err.Error(), "maxLevel") {
 		t.Fatalf("want maxLevel mismatch error, got %v", err)
+	}
+}
+
+func TestValidateBuildingRequiresAndCycle(t *testing.T) {
+	cfg := validConfig()
+	cfg.Buildings.Buildings[2].Requires = map[string]int{"missing": 1}
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "unknown building") {
+		t.Fatalf("want unknown building requirement error, got %v", err)
+	}
+
+	cfg = validConfig()
+	cfg.Buildings.Buildings[0].Requires = map[string]int{"barracks": 1}
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "cyclic requirement") {
+		t.Fatalf("want cyclic requirement error, got %v", err)
+	}
+}
+
+func TestValidateStorageAndBonusBuildings(t *testing.T) {
+	cfg := validConfig()
+	cfg.Buildings.Buildings = append(cfg.Buildings.Buildings, BuildingConfig{
+		ID: "warehouse", MaxLevel: 2, StorageCategory: "nonfood",
+		Levels: []LevelConfig{
+			{Level: 1, Cost: map[string]int64{"concrete": 10}, BuildSeconds: 10, Capacity: 2000},
+			{Level: 2, Cost: map[string]int64{"concrete": 20}, BuildSeconds: 20, Capacity: 1500},
+		},
+	})
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "capacity must not decrease") {
+		t.Fatalf("want decreasing capacity error, got %v", err)
+	}
+
+	cfg = validConfig()
+	cfg.Buildings.Buildings = append(cfg.Buildings.Buildings, BuildingConfig{
+		ID: "plant", MaxLevel: 1, BonusResource: "concrete",
+		Levels: []LevelConfig{
+			{Level: 1, Cost: map[string]int64{"concrete": 10}, BuildSeconds: 10, ProductionBonusPerMille: 0},
+		},
+	})
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "productionBonusPerMille") {
+		t.Fatalf("want bonus error, got %v", err)
+	}
+}
+
+func TestValidateUnitScoutAndMarauderRules(t *testing.T) {
+	cfg := validConfig()
+	cfg.Units.Units = append(cfg.Units.Units, UnitConfig{
+		ID: "tracker", Faction: "commonwealth", Attack: 0, Defense: 8,
+		SpeedCellsPerHour: 16, CarryCapacity: 0, Upkeep: 2,
+		Cost: map[string]int64{"concrete": 140}, TrainSeconds: 40,
+		TrainBuilding: "barracks", RequiredLevel: 1,
+	})
+	cfg.Units.Units = append(cfg.Units.Units, UnitConfig{
+		ID: "raider", Faction: "marauders", Attack: 10, Defense: 8,
+		SpeedCellsPerHour: 7, CarryCapacity: 45, Upkeep: 1,
+	})
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("valid scout and marauder rejected: %v", err)
+	}
+
+	cfg.Units.Units[2].TrainBuilding = "barracks"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "marauder unit") {
+		t.Fatalf("want marauder trainBuilding error, got %v", err)
 	}
 }
 

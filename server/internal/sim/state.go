@@ -6,14 +6,7 @@ import (
 	"sort"
 
 	"inspiredtk/server/internal/domain"
-	"inspiredtk/server/internal/util"
 )
-
-// Состояние, которое видит клиент. Все типы здесь - снимок: ни одна ссылка не
-// ведёт в изменяемое состояние мира, поэтому актор симуляции отдаёт снимок
-// сессии, а та сериализует его в своей горутине (documentation/architecture.md,
-// «Конкурентная модель»). Cost в BuildingInfo ссылается на конфиг, который
-// после загрузки не меняется.
 
 // ResourceState - запас ресурса на момент снимка и скорость его производства.
 type ResourceState struct {
@@ -22,38 +15,68 @@ type ResourceState struct {
 	Category    string `json:"category"`
 }
 
-// StorageState - вместимость склада одной категории, общая для её ресурсов.
+// StorageState - индивидуальная вместимость склада для одного ресурса.
 type StorageState struct {
 	CapMilli int64 `json:"capMilli"`
 }
 
-// TrainingState - очередь тренировки. Клиент сам считает готовых юнитов:
-// следующий готов в NextFinishUnix, каждый дальше - через UnitSeconds.
+// TrainingOrderState - позиция в очереди тренировки для клиента.
+type TrainingOrderState struct {
+	UnitType    string `json:"unitType"`
+	Count       int    `json:"count"`
+	UnitSeconds int64  `json:"unitSeconds"`
+}
+
+// TrainingState - очередь тренировки. Клиент сам досчитывает готовых юнитов
+// по Queue и NextFinishUnix.
 type TrainingState struct {
-	Remaining      int   `json:"remaining"`
-	NextFinishUnix int64 `json:"nextFinishUnix"`
-	UnitSeconds    int64 `json:"unitSeconds"`
+	Queue          []TrainingOrderState `json:"queue,omitempty"`
+	Remaining      int                  `json:"remaining"`
+	CurrentUnit    string               `json:"currentUnit,omitempty"`
+	NextFinishUnix int64                `json:"nextFinishUnix"`
+	UnitSeconds    int64                `json:"unitSeconds"`
+}
+
+// UnitInfo - описание тренируемого юнита из конфига для отображения в клиенте.
+type UnitInfo struct {
+	ID                string           `json:"id"`
+	Attack            int64            `json:"attack"`
+	Defense           int64            `json:"defense"`
+	SpeedCellsPerHour int64            `json:"speedCellsPerHour"`
+	CarryCapacity     int64            `json:"carryCapacity"`
+	Upkeep            int64            `json:"upkeep"`
+	Cost              map[string]int64 `json:"cost"`
+	TrainSeconds      int64            `json:"trainSeconds"`
+	TrainBuilding     string           `json:"trainBuilding"`
+	RequiredLevel     int              `json:"requiredLevel"`
 }
 
 // ReinforcementInfo - сводка по подкреплению: в своём поселении (откуда
 // пришло) или в чужом (где стоит).
 type ReinforcementInfo struct {
-	SettlementID string `json:"settlementId"`
-	PlayerID     string `json:"playerId"`
-	X            int    `json:"x"`
-	Y            int    `json:"y"`
-	Infantry     int    `json:"infantry"`
+	SettlementID   string         `json:"settlementId"`
+	SettlementName string         `json:"settlementName"`
+	PlayerID       string         `json:"playerId"`
+	X              int            `json:"x"`
+	Y              int            `json:"y"`
+	Units          map[string]int `json:"units,omitempty"`
+	TotalUnits     int            `json:"totalUnits"`
 }
 
 // SettlementState - снимок своего поселения игрока.
 type SettlementState struct {
 	ID                 string                   `json:"id"`
+	Name               string                   `json:"name"`
 	X                  int                      `json:"x"`
 	Y                  int                      `json:"y"`
 	Resources          map[string]ResourceState `json:"resources"`
 	Storage            map[string]StorageState  `json:"storage"`
 	Buildings          []BuildingInfo           `json:"buildings"`
-	StationedInfantry  int                      `json:"stationedInfantry"`
+	Units              map[string]int           `json:"units"`
+	AvailableUnits     []UnitInfo               `json:"availableUnits"`
+	UpkeepPerHour      int64                    `json:"upkeepPerHour"`
+	Hungry             bool                     `json:"hungry"`
+	HungryUntilUnix    int64                    `json:"hungryUntilUnix,omitempty"`
 	ReinforcementsHere []ReinforcementInfo      `json:"reinforcementsHere,omitempty"`
 	ReinforcementsAway []ReinforcementInfo      `json:"reinforcementsAway,omitempty"`
 	BuildJob           *domain.BuildJob         `json:"buildJob,omitempty"`
@@ -61,12 +84,12 @@ type SettlementState struct {
 }
 
 // MarchState - марш, видимый игроку: свой или идущий на его поселение.
-// Incoming отмечает чужой марш на поселение игрока.
 type MarchState struct {
 	ID         string           `json:"id"`
 	Type       domain.MarchType `json:"type"`
 	Incoming   bool             `json:"incoming"`
-	Infantry   int              `json:"infantry"`
+	Units      map[string]int   `json:"units,omitempty"`
+	TotalUnits int              `json:"totalUnits"`
 	FromX      int              `json:"fromX"`
 	FromY      int              `json:"fromY"`
 	ToX        int              `json:"toX"`
@@ -85,13 +108,7 @@ type PlayerState struct {
 }
 
 // PlayerState собирает снимок состояния игрока: его поселения, его марши и
-// чужие марши на его поселения. Туман войны не реализован: входящие марши
-// видны сразу с отправки.
-// Parameters:
-//   - playerID: id игрока
-//   - now: серверное время
-//
-// Returns: снимок; у неизвестного игрока списки пустые.
+// чужие марши на его поселения.
 func (e *Engine) PlayerState(playerID string, now int64) *PlayerState {
 	st := &PlayerState{
 		ServerTimeUnix: now,
@@ -125,7 +142,8 @@ func (e *Engine) PlayerState(playerID string, now int64) *PlayerState {
 			ID:         m.ID,
 			Type:       m.Type,
 			Incoming:   !mine,
-			Infantry:   m.Infantry,
+			Units:      cloneUnits(m.Units),
+			TotalUnits: m.TotalUnits(),
 			FromX:      m.FromX,
 			FromY:      m.FromY,
 			ToX:        m.ToX,
@@ -144,15 +162,35 @@ func (e *Engine) PlayerState(playerID string, now int64) *PlayerState {
 	return st
 }
 
+func (e *Engine) availableCommonwealthUnits() []UnitInfo {
+	out := make([]UnitInfo, 0, len(e.Cfg.Units.Units))
+	for _, uc := range e.Cfg.Units.Units {
+		if uc.Faction != "commonwealth" {
+			continue
+		}
+		cost := make(map[string]int64, len(uc.Cost))
+		for k, v := range uc.Cost {
+			cost[k] = v
+		}
+		out = append(out, UnitInfo{
+			ID:                uc.ID,
+			Attack:            uc.Attack,
+			Defense:           uc.Defense,
+			SpeedCellsPerHour: uc.SpeedCellsPerHour,
+			CarryCapacity:     uc.CarryCapacity,
+			Upkeep:            uc.Upkeep,
+			Cost:              cost,
+			TrainSeconds:      uc.TrainSeconds,
+			TrainBuilding:     uc.TrainBuilding,
+			RequiredLevel:     uc.RequiredLevel,
+		})
+	}
+	return out
+}
+
 // GetSettlementState returns a snapshot of one settlement. Resources are
-// accrued and due construction and training are applied up to now on a copy:
-// reading never changes the world (journal replay depends on it).
-//
-// Parameters:
-//   - settlementID: settlement identifier
-//   - now: current server unix timestamp
-//
-// Returns: SettlementState pointer or error if settlement not found.
+// accrued and due construction, training and hunger checks are applied up to
+// now on a copy: reading never changes the world.
 func (e *Engine) GetSettlementState(settlementID string, now int64) (*SettlementState, error) {
 	live, ok := e.World.Settlements[settlementID]
 	if !ok {
@@ -161,13 +199,23 @@ func (e *Engine) GetSettlementState(settlementID string, now int64) (*Settlement
 	v := e.projectSettlement(live, now)
 	buildings := e.AvailableBuildings(v)
 
-	rates := e.productionRate(v)
+	rates := e.productionRateAt(v, now)
 	resources := make(map[string]ResourceState, len(e.Cfg.Resources.Resources))
+	storage := make(map[string]StorageState, len(e.Cfg.Resources.Resources))
 	for _, rc := range e.Cfg.Resources.Resources {
 		resources[rc.ID] = ResourceState{
 			AmountMilli: v.ResourcesMilli[rc.ID],
 			RatePerHour: rates[rc.ID],
 			Category:    rc.Category,
+		}
+		storage[rc.ID] = StorageState{
+			CapMilli: e.storageCapMilli(v, rc.ID),
+		}
+	}
+	units := make(map[string]int, len(e.Cfg.Units.Units))
+	for _, uc := range e.Cfg.Units.Units {
+		if uc.Faction == "commonwealth" {
+			units[uc.ID] = v.Units[uc.ID]
 		}
 	}
 	var job *domain.BuildJob
@@ -178,11 +226,17 @@ func (e *Engine) GetSettlementState(settlementID string, now int64) (*Settlement
 	}
 	var reinfHere []ReinforcementInfo
 	for _, originID := range sortedKeys(v.Reinforcements) {
-		count := v.Reinforcements[originID]
+		group := v.Reinforcements[originID]
+		count := totalUnits(group)
 		if count <= 0 {
 			continue
 		}
-		info := ReinforcementInfo{SettlementID: originID, Infantry: count}
+		info := ReinforcementInfo{
+			SettlementID:   originID,
+			SettlementName: e.settlementLabel(originID),
+			Units:          cloneUnits(group),
+			TotalUnits:     count,
+		}
 		if origin := e.World.Settlements[originID]; origin != nil {
 			info.PlayerID = origin.PlayerID
 			info.X = origin.X
@@ -193,36 +247,58 @@ func (e *Engine) GetSettlementState(settlementID string, now int64) (*Settlement
 	var reinfAway []ReinforcementInfo
 	for _, otherID := range sortedKeys(e.World.Settlements) {
 		other := e.World.Settlements[otherID]
-		count := other.Reinforcements[v.ID]
+		group := other.Reinforcements[v.ID]
+		count := totalUnits(group)
 		if count <= 0 {
 			continue
 		}
 		reinfAway = append(reinfAway, ReinforcementInfo{
-			SettlementID: other.ID,
-			PlayerID:     other.PlayerID,
-			X:            other.X,
-			Y:            other.Y,
-			Infantry:     count,
+			SettlementID:   other.ID,
+			SettlementName: e.settlementName(other),
+			PlayerID:       other.PlayerID,
+			X:              other.X,
+			Y:              other.Y,
+			Units:          cloneUnits(group),
+			TotalUnits:     count,
 		})
 	}
+	training := TrainingState{
+		Remaining:      trainQueueRemaining(v.TrainQueue),
+		NextFinishUnix: v.TrainNextFinishUnix,
+	}
+	if len(v.TrainQueue) > 0 {
+		training.Queue = make([]TrainingOrderState, 0, len(v.TrainQueue))
+		for _, ord := range v.TrainQueue {
+			training.Queue = append(training.Queue, TrainingOrderState{
+				UnitType:    ord.UnitType,
+				Count:       ord.Count,
+				UnitSeconds: e.Cfg.UnitByID[ord.UnitType].TrainSeconds,
+			})
+		}
+		training.CurrentUnit = training.Queue[0].UnitType
+		training.UnitSeconds = training.Queue[0].UnitSeconds
+	}
+	hungry := v.HungryUntilUnix > now
+	var hungryUntil int64
+	if hungry {
+		hungryUntil = v.HungryUntilUnix
+	}
 	return &SettlementState{
-		ID:        v.ID,
-		X:         v.X,
-		Y:         v.Y,
-		Resources: resources,
-		Storage: map[string]StorageState{
-			domain.CategoryFood:    {CapMilli: util.UnitsToMilli(e.Cfg.World.StorageCapacityFood)},
-			domain.CategoryNonFood: {CapMilli: util.UnitsToMilli(e.Cfg.World.StorageCapacityNonFood)},
-		},
+		ID:                 v.ID,
+		Name:               e.settlementName(v),
+		X:                  v.X,
+		Y:                  v.Y,
+		Resources:          resources,
+		Storage:            storage,
 		Buildings:          buildings,
-		StationedInfantry:  v.StationedInfantry,
+		Units:              units,
+		AvailableUnits:     e.availableCommonwealthUnits(),
+		UpkeepPerHour:      e.upkeepPerHour(v),
+		Hungry:             hungry,
+		HungryUntilUnix:    hungryUntil,
 		ReinforcementsHere: reinfHere,
 		ReinforcementsAway: reinfAway,
 		BuildJob:           job,
-		Training: TrainingState{
-			Remaining:      v.TrainQueueRemaining,
-			NextFinishUnix: v.TrainNextFinishUnix,
-			UnitSeconds:    e.Cfg.UnitByID["militia"].TrainSeconds,
-		},
+		Training:           training,
 	}, nil
 }

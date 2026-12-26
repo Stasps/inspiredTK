@@ -37,6 +37,42 @@ func NewEngine(cfg *config.Config, world *domain.World, events *persistence.Even
 	return e
 }
 
+// DefaultSettlementName формирует читаемое название поселения по умолчанию.
+func DefaultSettlementName(playerName, playerID string) string {
+	if playerName != "" {
+		return "Settlement of " + playerName
+	}
+	if playerID != "" {
+		return "Settlement of " + playerID
+	}
+	return "Settlement"
+}
+
+// settlementName возвращает название поселения или вычисляет имя по умолчанию
+// для поселений без явного имени.
+func (e *Engine) settlementName(v *domain.Settlement) string {
+	if v == nil {
+		return ""
+	}
+	if v.Name != "" {
+		return v.Name
+	}
+	if p := e.World.Players[v.PlayerID]; p != nil {
+		return DefaultSettlementName(p.Name, p.ID)
+	}
+	if v.PlayerID != "" {
+		return DefaultSettlementName("", v.PlayerID)
+	}
+	return v.ID
+}
+
+func (e *Engine) settlementLabel(settlementID string) string {
+	if v := e.World.Settlements[settlementID]; v != nil {
+		return e.settlementName(v)
+	}
+	return settlementID
+}
+
 // touch помечает игрока, которому нужно отправить новое состояние. Вызывают
 // все обработчики команд и событий, меняющие то, что игрок видит; обычное
 // накопление ресурсов изменением не считается. Пустой id (мародёры) не
@@ -93,7 +129,7 @@ func (e *Engine) logBattle(m *domain.March, defenderID string, defBefore int, ou
 		MarchID:        m.ID,
 		AttackerID:     attackerID,
 		DefenderID:     defenderID,
-		AttackerBefore: m.Infantry,
+		AttackerBefore: m.TotalUnits(),
 		DefenderBefore: defBefore,
 		AttackerLosses: out.AttackerLosses,
 		DefenderLosses: out.DefenderLosses,
@@ -115,7 +151,7 @@ func sortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
-// ownedSettlement возвращает поселение, если она принадлежит игроку.
+// ownedSettlement возвращает поселение, если оно принадлежит игроку.
 func (e *Engine) ownedSettlement(playerID, settlementID string) (*domain.Settlement, error) {
 	v, ok := e.World.Settlements[settlementID]
 	if !ok {
@@ -127,7 +163,7 @@ func (e *Engine) ownedSettlement(playerID, settlementID string) (*domain.Settlem
 	return v, nil
 }
 
-// CreatePlayer регистрирует игрока и ставит его стартовую поселение на клетку.
+// CreatePlayer регистрирует игрока и ставит его стартовое поселение на клетку.
 // Parameters:
 //   - id, name: идентификатор и имя аккаунта
 //   - x, y: выбранная игроком клетка карты
@@ -160,6 +196,7 @@ func (e *Engine) CreatePlayer(id, name string, x, y, window1, window2 int, now i
 	e.World.Settlements[settlementID] = &domain.Settlement{
 		ID:              settlementID,
 		PlayerID:        id,
+		Name:            DefaultSettlementName(name, id),
 		X:               x,
 		Y:               y,
 		Buildings:       map[string]int{"hq": 1},

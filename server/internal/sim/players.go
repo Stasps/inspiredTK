@@ -5,9 +5,9 @@ import (
 	"fmt"
 )
 
-// Вход игрока без настоящей авторизации (задача 1.1 в TODO.md): соединение
-// называет id игрока, а сервер в debugMode создаёт незнакомого игрока со
-// стартовым поселением. Регистрация и авторизация - отдельная задача.
+// Вход игрока без настоящей авторизации: соединение называет id игрока,
+// а сервер в debugMode создаёт незнакомого игрока со стартовым поселением.
+// Регистрация и авторизация - отдельная задача.
 
 // Боевые окна нового игрока по умолчанию (часы начала, UTC).
 const (
@@ -17,9 +17,10 @@ const (
 
 // SettlementRef - поселение игрока в приветствии клиенту.
 type SettlementRef struct {
-	ID string `json:"id"`
-	X  int    `json:"x"`
-	Y  int    `json:"y"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	X    int    `json:"x"`
+	Y    int    `json:"y"`
 }
 
 // PlayerInfo - приветствие сессии: кто играет и какие поселения его.
@@ -83,7 +84,7 @@ func (e *Engine) PlayerInfo(playerID string, now int64) (*PlayerInfo, error) {
 	refs := make([]SettlementRef, 0, len(p.SettlementIDs))
 	for _, id := range p.SettlementIDs {
 		if v, ok := e.World.Settlements[id]; ok {
-			refs = append(refs, SettlementRef{ID: v.ID, X: v.X, Y: v.Y})
+			refs = append(refs, SettlementRef{ID: v.ID, Name: e.settlementName(v), X: v.X, Y: v.Y})
 		}
 	}
 	return &PlayerInfo{PlayerID: p.ID, Name: p.Name, Settlements: refs, ServerTimeUnix: now}, nil

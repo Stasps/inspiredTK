@@ -17,14 +17,13 @@ func (e *Engine) StartConstruction(playerID, settlementID, buildingKey string, n
 	return e.startConstruction(v, buildingKey, now)
 }
 
-// startConstruction - тело StartConstruction без проверки владения
-// (используется также командой upgrade_building от транспорта).
+// startConstruction - тело StartConstruction без проверки владения.
 func (e *Engine) startConstruction(v *domain.Settlement, buildingKey string, now int64) error {
 	bc, ok := e.Cfg.BuildingByID[buildingKey]
 	if !ok {
 		return fmt.Errorf("unknown building %q", buildingKey)
 	}
-	e.applyConstruction(v, now)
+	e.advanceSettlement(v, now)
 	if v.BuildJob != nil {
 		return fmt.Errorf("settlement %s: build queue is busy", v.ID)
 	}
@@ -32,9 +31,14 @@ func (e *Engine) startConstruction(v *domain.Settlement, buildingKey string, now
 	if current >= bc.MaxLevel {
 		return fmt.Errorf("settlement %s: building %q already at max level %d", v.ID, buildingKey, bc.MaxLevel)
 	}
+	for _, reqID := range sortedKeys(bc.Requires) {
+		reqLvl := bc.Requires[reqID]
+		if v.Buildings[reqID] < reqLvl {
+			return fmt.Errorf("settlement %s: building %q requires %s level %d", v.ID, buildingKey, reqID, reqLvl)
+		}
+	}
 	target := current + 1
 	lvl := bc.Levels[target-1]
-	e.settle(v, now)
 	if err := e.spend(v, lvl.Cost, 1); err != nil {
 		return err
 	}
@@ -46,12 +50,13 @@ func (e *Engine) startConstruction(v *domain.Settlement, buildingKey string, now
 		FinishUnix:  finish,
 		EventID:     e.schedule(domain.EventBuildFinish, v.ID, finish),
 	}
+	e.armHungerCheck(v, now)
 	e.touch(v.PlayerID)
 	return nil
 }
 
-// effectiveBuildSeconds применяет ускорение строительства от уровня
-// главного здания (фактор в промилле из конфига).
+// effectiveBuildSeconds применяет ускорение строительства от уровня штаба
+// (фактор в промилле из конфига).
 func (e *Engine) effectiveBuildSeconds(v *domain.Settlement, baseSeconds int64) int64 {
 	factor := int64(1000)
 	if mainLevel := v.Buildings["hq"]; mainLevel > 0 {
@@ -68,8 +73,7 @@ func (e *Engine) effectiveBuildSeconds(v *domain.Settlement, baseSeconds int64) 
 	return secs
 }
 
-// applyConstruction завершает стройку, если её время вышло (ленивый путь:
-// чтение или команда пришли раньше события планировщика с тем же временем).
+// applyConstruction завершает стройку, если её время вышло.
 func (e *Engine) applyConstruction(v *domain.Settlement, now int64) {
 	job := v.BuildJob
 	if job == nil || now < job.FinishUnix {
@@ -79,15 +83,15 @@ func (e *Engine) applyConstruction(v *domain.Settlement, now int64) {
 }
 
 // completeConstruction завершает активную стройку. Производство до момента
-// завершения считается по старому уровню. Событие планировщика, оставшееся
-// от завершённой стройки, отбрасывается по несовпадению id.
+// завершения считается по старому уровню.
 func (e *Engine) completeConstruction(v *domain.Settlement) {
+	finishAt := v.BuildJob.FinishUnix
 	e.finishBuildJob(v)
+	e.armHungerCheck(v, finishAt)
 	e.touch(v.PlayerID)
 }
 
-// finishBuildJob - тело completeConstruction без пометки игрока; им же
-// досчитывается копия поселения при чтении состояния.
+// finishBuildJob - тело completeConstruction без пометки игрока и планировщика.
 func (e *Engine) finishBuildJob(v *domain.Settlement) {
 	job := v.BuildJob
 	e.settle(v, job.FinishUnix)
@@ -95,98 +99,186 @@ func (e *Engine) finishBuildJob(v *domain.Settlement) {
 	v.BuildJob = nil
 }
 
+// advanceSettlement хронологически досчитывает стройку, очередь тренировки и
+// ресурсы поселения до now. При совпадении времени стройка завершается раньше
+// юнита.
+func (e *Engine) advanceSettlement(v *domain.Settlement, now int64) {
+	for {
+		hasBuild := v.BuildJob != nil && v.BuildJob.FinishUnix <= now
+		hasTrain := len(v.TrainQueue) > 0 && v.TrainNextFinishUnix <= now
+		if !hasBuild && !hasTrain {
+			break
+		}
+		if hasBuild && (!hasTrain || v.BuildJob.FinishUnix <= v.TrainNextFinishUnix) {
+			e.finishBuildJob(v)
+			continue
+		}
+		e.finishOneTrainUnit(v)
+	}
+	e.settle(v, now)
+}
+
 // projectSettlement - копия поселения, досчитанная до now: завершённая
-// стройка, готовые юниты, накопленные ресурсы. Живое поселение и пометки
-// игроков не меняются (чтение не меняет мир).
+// стройка, готовые юниты, проверки голода и накопленные ресурсы. Живое
+// поселение и пометки игроков не меняются (чтение не меняет мир).
 func (e *Engine) projectSettlement(v *domain.Settlement, now int64) *domain.Settlement {
 	c := v.Clone()
-	if c.BuildJob != nil && now >= c.BuildJob.FinishUnix {
-		e.finishBuildJob(c)
+	for {
+		var (
+			nextKind int
+			nextAt   int64
+		)
+		if c.BuildJob != nil && c.BuildJob.FinishUnix <= now {
+			nextKind = 1
+			nextAt = c.BuildJob.FinishUnix
+		}
+		if len(c.TrainQueue) > 0 && c.TrainNextFinishUnix <= now {
+			if nextKind == 0 || c.TrainNextFinishUnix < nextAt {
+				nextKind = 2
+				nextAt = c.TrainNextFinishUnix
+			}
+		}
+		if c.HungerCheckUnix > 0 && c.HungerCheckUnix <= now {
+			if nextKind == 0 || c.HungerCheckUnix < nextAt {
+				nextKind = 3
+				nextAt = c.HungerCheckUnix
+			}
+		}
+		if nextKind == 0 {
+			break
+		}
+		switch nextKind {
+		case 1:
+			e.finishBuildJob(c)
+		case 2:
+			e.finishOneTrainUnit(c)
+		case 3:
+			e.settle(c, nextAt)
+			if c.ResourcesMilli["food"] <= 0 {
+				c.HungryUntilUnix = nextAt + HungerIntervalSeconds
+				c.HungerCheckUnix = c.HungryUntilUnix
+			} else {
+				c.HungryUntilUnix = 0
+				if e.productionRateAt(c, nextAt)["food"] < 0 {
+					c.HungerCheckUnix = nextAt + HungerIntervalSeconds
+				} else {
+					c.HungerCheckUnix = 0
+				}
+			}
+		}
 	}
-	e.applyTraining(c, now)
 	e.settle(c, now)
 	return c
 }
 
-// slotsCapacity - лимит слотов юнитов: казарма и амбар дают слоты за уровень.
-func (e *Engine) slotsCapacity(v *domain.Settlement) int {
+// trainQueueRemaining возвращает суммарное число юнитов в очереди тренировки.
+func trainQueueRemaining(queue []domain.TrainOrder) int {
 	total := 0
-	for key, level := range v.Buildings {
-		if level <= 0 {
-			continue
-		}
-		bc, ok := e.Cfg.BuildingByID[key]
-		if !ok {
-			continue
-		}
-		for lvl := 1; lvl <= level; lvl++ {
-			total += bc.Levels[lvl-1].Slots
+	for _, ord := range queue {
+		if ord.Count > 0 {
+			total += ord.Count
 		}
 	}
 	return total
 }
 
-// StartTraining ставит пехотинцев в очередь тренировки казармы.
-func (e *Engine) StartTraining(playerID, settlementID string, count int, now int64) error {
+// TrainUnits ставит count юнитов типа unitType в очередь тренировки поселения.
+// Лимит слотов казармы убран: численность ограничивается прокормом еды и голодом.
+func (e *Engine) TrainUnits(playerID, settlementID, unitType string, count int, now int64) error {
 	if count <= 0 {
 		return errors.New("training count must be positive")
+	}
+	uc, ok := e.Cfg.UnitByID[unitType]
+	if !ok {
+		return fmt.Errorf("unknown unit %q", unitType)
+	}
+	if uc.TrainBuilding == "" {
+		return fmt.Errorf("unit %q cannot be trained", unitType)
 	}
 	v, err := e.ownedSettlement(playerID, settlementID)
 	if err != nil {
 		return err
 	}
-	return e.startTraining(v, count, now)
-}
-
-// startTraining - тело StartTraining без проверки владения.
-func (e *Engine) startTraining(v *domain.Settlement, count int, now int64) error {
-	e.applyConstruction(v, now)
-	e.applyTraining(v, now)
-	if v.Buildings["barracks"] < 1 {
-		return fmt.Errorf("settlement %s: barracks level 1 required for training", v.ID)
+	e.advanceSettlement(v, now)
+	if v.Buildings[uc.TrainBuilding] < uc.RequiredLevel {
+		return fmt.Errorf("settlement %s: %s level %d required to train %s",
+			v.ID, uc.TrainBuilding, uc.RequiredLevel, unitType)
 	}
-	if v.StationedInfantry+v.TrainQueueRemaining+count > e.slotsCapacity(v) {
-		return fmt.Errorf("settlement %s: not enough unit slots", v.ID)
-	}
-	uc := e.Cfg.UnitByID["militia"]
-	e.settle(v, now)
 	if err := e.spend(v, uc.Cost, int64(count)); err != nil {
 		return err
 	}
-	if v.TrainQueueRemaining == 0 {
+	if len(v.TrainQueue) == 0 {
 		v.TrainNextFinishUnix = now + uc.TrainSeconds
 	}
-	v.TrainQueueRemaining += count
+	if n := len(v.TrainQueue); n > 0 && v.TrainQueue[n-1].UnitType == unitType {
+		v.TrainQueue[n-1].Count += count
+	} else {
+		v.TrainQueue = append(v.TrainQueue, domain.TrainOrder{UnitType: unitType, Count: count})
+	}
 	e.scheduleTrainingEnd(v)
+	e.armHungerCheck(v, now)
 	e.touch(v.PlayerID)
 	return nil
 }
 
+// StartTraining ставит ополченцев (militia) в очередь тренировки.
+func (e *Engine) StartTraining(playerID, settlementID string, count int, now int64) error {
+	return e.TrainUnits(playerID, settlementID, "militia", count, now)
+}
+
 // scheduleTrainingEnd ставит событие окончания всей очереди тренировки;
-// прежнее событие отменяется сменой id. Промежуточных юнитов досчитывает
-// applyTraining при чтении, а клиент - сам по unitSeconds, поэтому события на
-// каждого юнита нет.
+// прежнее событие отменяется сменой id.
 func (e *Engine) scheduleTrainingEnd(v *domain.Settlement) {
-	end := v.TrainNextFinishUnix + int64(v.TrainQueueRemaining-1)*e.Cfg.UnitByID["militia"].TrainSeconds
+	if len(v.TrainQueue) == 0 {
+		v.TrainEventID = ""
+		return
+	}
+	end := v.TrainNextFinishUnix
+	for i, ord := range v.TrainQueue {
+		sec := e.Cfg.UnitByID[ord.UnitType].TrainSeconds
+		if i == 0 {
+			end += int64(ord.Count-1) * sec
+		} else {
+			end += int64(ord.Count) * sec
+		}
+	}
 	v.TrainEventID = e.schedule(domain.EventHireFinish, v.ID, end)
 }
 
-// applyTraining переносит натренировавшихся юнитов в гарнизон.
-func (e *Engine) applyTraining(v *domain.Settlement, now int64) {
-	uc := e.Cfg.UnitByID["militia"]
-	for v.TrainQueueRemaining > 0 && now >= v.TrainNextFinishUnix {
-		v.TrainQueueRemaining--
-		v.StationedInfantry++
-		v.TrainNextFinishUnix += uc.TrainSeconds
+// finishOneTrainUnit завершает одного текущего юнита из головы очереди
+// тренировки, предварительно досчитав ресурсы до момента его готовности.
+func (e *Engine) finishOneTrainUnit(v *domain.Settlement) {
+	finishAt := v.TrainNextFinishUnix
+	e.settle(v, finishAt)
+	head := &v.TrainQueue[0]
+	addUnit(&v.Units, head.UnitType, 1)
+	head.Count--
+	if head.Count <= 0 {
+		v.TrainQueue = v.TrainQueue[1:]
+		if len(v.TrainQueue) == 0 {
+			v.TrainQueue = nil
+			v.TrainNextFinishUnix = 0
+			v.TrainEventID = ""
+			return
+		}
 	}
-	if v.TrainQueueRemaining == 0 {
+	nextSec := e.Cfg.UnitByID[v.TrainQueue[0].UnitType].TrainSeconds
+	v.TrainNextFinishUnix = finishAt + nextSec
+}
+
+// applyTraining переносит натренировавшихся к now юнитов в гарнизон.
+func (e *Engine) applyTraining(v *domain.Settlement, now int64) {
+	for len(v.TrainQueue) > 0 && now >= v.TrainNextFinishUnix {
+		e.finishOneTrainUnit(v)
+	}
+	if len(v.TrainQueue) == 0 {
+		v.TrainQueue = nil
 		v.TrainNextFinishUnix = 0
 	}
 }
 
-// InstantComplete - тестовый режим «завершить немедленно»
-// (documentation/game-design.md, «Тестовый режим (MVP-0)»): мгновенно завершает
-// строительство и тренировку в поселении. Доступно только при debugMode.
+// InstantComplete - тестовый режим «завершить немедленно»: мгновенно
+// завершает строительство и тренировку в поселении. Доступно только при debugMode.
 func (e *Engine) InstantComplete(playerID, settlementID string, now int64) error {
 	if !e.Cfg.World.DebugMode {
 		return errors.New("instant complete is disabled: debugMode is off")
@@ -200,10 +292,15 @@ func (e *Engine) InstantComplete(playerID, settlementID string, now int64) error
 		e.applyConstruction(v, now)
 	}
 	e.settle(v, now)
-	v.StationedInfantry += v.TrainQueueRemaining
-	v.TrainQueueRemaining = 0
+	for _, ord := range v.TrainQueue {
+		if ord.Count > 0 {
+			addUnit(&v.Units, ord.UnitType, ord.Count)
+		}
+	}
+	v.TrainQueue = nil
 	v.TrainNextFinishUnix = 0
 	v.TrainEventID = ""
+	e.armHungerCheck(v, now)
 	e.touch(v.PlayerID)
 	return nil
 }

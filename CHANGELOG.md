@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.3.0] - 2026-12-26
+**Добавлено**:
+- раздельный лимит склада на каждый ресурс (`concrete`, `plastic`, `metal`, `food`) с ростом вместимости от уровней `warehouse` и `food_store` (исправлен софтлок общего склада)
+- названия поселений по умолчанию (`Settlement of <player>`) в приветствии, состоянии игрока, подкреплениях, отчётах о боях и ответах карты
+- полный набор из 17 зданий ранней альфы (`hq`, `rubble_crusher`, `plastic_recycler`, `scrapyard`, `greenhouse`, `warehouse`, `food_store`, `barracks`, `motor_depot`, `workshop`, `barricade`, `trading_post`, `relay_tower`, `central_kitchen`, `polymer_plant`, `concrete_plant`, `foundry`) с требованиями по уровням, процентными бонусами заводов (`+5..25%` и `+5..50%` для `central_kitchen`) и модификатором обороны для `barricade`
+- полный набор из 12 юнитов ранней альфы: 7 тренируемых юнитов `Commonwealth` (`militia`, `guard`, `rifleman`, `tracker`, `biker`, `truck`, `demolisher`) и 5 NPC-юнитов `Marauders` (`raider`, `poacher`, `brute`, `rider`, `gang_leader`)
+- поддержка очереди тренировки и маршей для разных типов юнитов (включая многоюнитные составы, скорость по самому медленному юниту и пропорциональное распределение потерь/отзыва)
+- прокорм войск (расход `food` в час на гарнизон и стоящие подкрепления) и механика голода (без смерти войск; при нуле `food` статус `hunger` на 1 час со штрафом `-50%` к добыче не-еды и `-50%` к обороне, проверка раз в час событием планировщика `hunger_check`)
+- грабёж поселений игроков (PvP) в `resolveSettlementBattle` с учётом суммарной грузоподъёмности выживших юнитов и отображением добычи в отчётах обеих сторон
+- в `client/index.html`: отображение названий и координат поселений, показ `запас / вместимость` по каждому ресурсу и отрицательного баланса еды, плашка голода с обратным отсчётом, карточки всех 17 зданий с эффектом следующего уровня и требованиями, карточки всех 7 юнитов с характеристиками, стоимостью тренировки, полем ввода числа и кнопками `+N` / `+1` / `Макс`, выбор любого юнита в форме отправки марша и показ составов отрядов в маршах и подкреплениях
+
+**Изменено**:
+- удалён обходимый лимит слотов казармы и продсклада (`slots` в конфигах зданий и юнитов)
+- базовая вместимость `storageCapacityNonFood` в `server/configs/world.json` изменена с 3000 (общей) на 1000 (на каждый непродовольственный ресурс)
+- формат `SettlementState.Storage` переведён на раздельный словарь по id ресурса; `upgradeBlockReason` в клиенте проверяет требования зданий, индивидуальные лимиты склада и отсутствие прироста
+- в `Settlement`, `March` и `ReinforcementInfo` хранятся словари составов по типам юнитов и очередь `TrainQueue`
+
+**Технические детали**:
+- `config`: добавлены поля `StorageCategory`, `BonusResource`, `IsWall`, `Requires`, `ProductionBonusPerMille`, `Faction`, `Upkeep`, `TrainBuilding`, `RequiredLevel`; добавлены проверки требований зданий, отсутствия циклов в графе `Requires`, монотонного роста вместимости/бонусов, `attack == 0` у разведчика и запрета тренировки NPC-юнитов
+- `domain`: добавлены `TrainOrder`, `Settlement.Name`, `Settlement.TrainQueue`, `Settlement.Units`, двухуровневая `Settlement.Reinforcements`, поля голода (`HungryUntilUnix`, `HungerCheckUnix`, `HungerEventID`), `March.Units`, `March.TotalUnits`, `EventHungerCheck`; обновлено глубокое копирование `Settlement.Clone`
+- `sim`: реализованы `DefaultSettlementName`, `storageCapMilli`, `upkeepPerHour`, `productionRateAt`, `settleSegment`, `armHungerCheck`, `actHungerCheck`, `advanceSettlement`, `TrainUnits`, `SendMarchUnits`, `ResolvePowerBattle`, `distributeUnitLosses`, `wallDefenseModifierPerMille`, `settlementDefensePower`, PvP-грабёж в `resolveSettlementBattle`; `SkipTime` сдвигает таймеры голода (зажимая активный `HungryUntilUnix` минимум в 1)
+- `sim`: расширена проекция `projectSettlement` для учёта очереди разных юнитов и плановых проверок голода без мутации мира при чтении
+- `sim/apply`: `send_march` принимает как `units` (состав по типам), так и `unit` + `count` для любого валидного юнита `Commonwealth`
+- обновлены существующие тесты и добавлены тесты раздельного склада, бонусов заводов, требований зданий, тренировки разных юнитов без слотов, прокорма и голода, обороны `barricade`, PvP-грабежа и реплея журнала `TestJournalReplayV030Gameplay`
+- старые файлы мира в `server/data/` несовместимы со структурой v0.3.0 (перед запуском нового мира требуется удалить старые `snapshot*.json`, `journal*.jsonl`, `events.jsonl`)
+
 ## [0.2.3] - 2026-12-26
 **Добавлено**:
 - отчёты о боях (`domain.BattleReport`) для атакующего, защитника и владельцев союзных подкреплений с сохранением в `Player.Reports` (последние 50 на игрока, совместимо со снапшотом версии 2) и передачей в `PlayerState.Reports` (новые сверху)

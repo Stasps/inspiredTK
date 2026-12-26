@@ -24,7 +24,7 @@ func newTestEngine(t *testing.T, now int64) *Engine {
 	return NewEngine(cfg, NewWorld(cfg, now), persistence.NewEventLog(io.Discard))
 }
 
-// newPlayerSettlement создаёт игрока с поселением и возвращает её.
+// newPlayerSettlement создаёт игрока с поселением и возвращает его.
 func newPlayerSettlement(t *testing.T, e *Engine, playerID string, x, y int, now int64) *domain.Settlement {
 	t.Helper()
 	if err := e.CreatePlayer(playerID, "Player "+playerID, x, y, 10, 19, now); err != nil {
@@ -59,8 +59,8 @@ func TestProductionCappedAtStorage(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
 	v.Buildings = map[string]int{"hq": 1, "greenhouse": 5}
-	// Почти полный продовольственный склад (вместимость 1000 ед.): свободно
-	// ровно 3 единицы.
+	// Почти полный продовольственный склад (базовая вместимость 1000 ед.):
+	// свободно ровно 3 единицы.
 	for resID := range v.ResourcesMilli {
 		v.ResourcesMilli[resID] = 0
 	}
@@ -71,7 +71,67 @@ func TestProductionCappedAtStorage(t *testing.T) {
 	}
 }
 
-// TestBaseProduction проверяет базовую выработку каждой поселения по конфигу
+func TestPerResourceStoragePreventsSoftlock(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	v.Buildings = map[string]int{
+		"hq":               1,
+		"rubble_crusher":   1,
+		"plastic_recycler": 1,
+		"scrapyard":        1,
+	}
+	// Пластик и металл заполнены под завязку, но бетон на нуле:
+	// бетон обязан продолжать накапливаться независимо от них.
+	v.ResourcesMilli = map[string]int64{
+		"concrete": 0,
+		"plastic":  1_000_000,
+		"metal":    1_000_000,
+		"food":     500_000,
+	}
+	e.settle(v, testT0+3600)
+	if v.ResourcesMilli["concrete"] != 10_000 {
+		t.Fatalf("concrete blocked by other full resources: got %d, want 10000", v.ResourcesMilli["concrete"])
+	}
+	if v.ResourcesMilli["plastic"] != 1_000_000 || v.ResourcesMilli["metal"] != 1_000_000 {
+		t.Fatalf("full resources must stay capped: %+v", v.ResourcesMilli)
+	}
+
+	// Постройка склада и продсклада увеличивает вместимость каждого ресурса.
+	v.Buildings["warehouse"] = 1
+	v.Buildings["food_store"] = 2
+	st, err := e.GetSettlementState(v.ID, testT0+3600)
+	if err != nil {
+		t.Fatalf("state: %v", err)
+	}
+	if st.Storage["concrete"].CapMilli != 2_000_000 || st.Storage["plastic"].CapMilli != 2_000_000 || st.Storage["metal"].CapMilli != 2_000_000 {
+		t.Fatalf("warehouse L1 cap mismatch: %+v", st.Storage)
+	}
+	if st.Storage["food"].CapMilli != 3_200_000 {
+		t.Fatalf("food_store L2 cap mismatch: %+v", st.Storage)
+	}
+}
+
+func TestBonusPlantsBoostProduction(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	v.Buildings = map[string]int{
+		"hq":               5,
+		"rubble_crusher":   5,  // 80/ч
+		"concrete_plant":   5,  // +25% -> 100/ч
+		"plastic_recycler": 5,  // 80/ч
+		"polymer_plant":    2,  // +10% -> 88/ч
+		"scrapyard":        5,  // 80/ч
+		"foundry":          1,  // +5% -> 84/ч
+		"greenhouse":       5,  // 96/ч
+		"central_kitchen":  10, // +50% -> 144/ч
+	}
+	rates := e.productionRate(v)
+	if rates["concrete"] != 100 || rates["plastic"] != 88 || rates["metal"] != 84 || rates["food"] != 144 {
+		t.Fatalf("unexpected boosted rates: %+v", rates)
+	}
+}
+
+// TestBaseProduction проверяет базовую выработку каждого поселения по конфигу
 // мира (baseProductionPerHour на каждый ресурс, без зданий).
 func TestBaseProduction(t *testing.T) {
 	e := newTestEngine(t, testT0)
@@ -128,8 +188,141 @@ func TestSpendAtomicOnInsufficientFunds(t *testing.T) {
 			t.Fatalf("failed spend changed %s: %d -> %d", k, val, v.ResourcesMilli[k])
 		}
 	}
-	if v.TrainQueueRemaining != 1 {
-		t.Fatalf("train queue corrupted: %d", v.TrainQueueRemaining)
+	if trainQueueRemaining(v.TrainQueue) != 1 {
+		t.Fatalf("train queue corrupted: %+v", v.TrainQueue)
+	}
+}
+
+func TestTrainingMultipleUnitTypesWithoutSlotCap(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	v.Buildings = map[string]int{"hq": 1, "barracks": 1}
+	v.ResourcesMilli = map[string]int64{
+		"concrete": 100_000_000,
+		"plastic":  100_000_000,
+		"metal":    100_000_000,
+		"food":     100_000_000,
+	}
+
+	// Без лимита слотов можно тренировать больше 20 юнитов в казарме 1 ур.
+	if err := e.TrainUnits("p1", v.ID, "militia", 30, testT0); err != nil {
+		t.Fatalf("training 30 militia without slot cap must succeed: %v", err)
+	}
+	// Разведчик требует казарму 3 ур.
+	if err := e.TrainUnits("p1", v.ID, "tracker", 1, testT0); err == nil {
+		t.Fatal("tracker must require barracks level 3")
+	}
+	// NPC-юнитов тренировать нельзя.
+	if err := e.TrainUnits("p1", v.ID, "raider", 1, testT0); err == nil {
+		t.Fatal("marauder unit must not be trainable")
+	}
+	// Стройка motor_depot без требований отклоняется.
+	if err := e.StartConstruction("p1", v.ID, "motor_depot", testT0); err == nil {
+		t.Fatal("motor_depot must require hq 3 and barracks 3")
+	}
+
+	v.Buildings = map[string]int{"hq": 5, "barracks": 3, "motor_depot": 1, "workshop": 3}
+	if err := e.TrainUnits("p1", v.ID, "biker", 2, testT0); err != nil {
+		t.Fatalf("train biker: %v", err)
+	}
+	if err := e.TrainUnits("p1", v.ID, "demolisher", 1, testT0); err != nil {
+		t.Fatalf("train demolisher: %v", err)
+	}
+	if len(v.TrainQueue) != 3 {
+		t.Fatalf("expected 3 queue orders, got %+v", v.TrainQueue)
+	}
+	finish := testT0 + 30*30 + 2*60 + 180
+	e.Advance(finish)
+	if v.Units["militia"] != 30 || v.Units["biker"] != 2 || v.Units["demolisher"] != 1 {
+		t.Fatalf("unexpected units after mixed queue: %+v", v.Units)
+	}
+	if len(v.TrainQueue) != 0 {
+		t.Fatalf("queue must be empty: %+v", v.TrainQueue)
+	}
+}
+
+func TestUpkeepAndHungerMechanics(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	v.Buildings = map[string]int{
+		"hq":               1,
+		"rubble_crusher":   2, // 20/ч
+		"plastic_recycler": 2, // 20/ч
+		"scrapyard":        2, // 20/ч
+		"greenhouse":       1, // 12/ч
+	}
+	// 20 ополченцев (20 еды/ч) + подкрепление 2 байкера (4 еды/ч) = 24 еды/ч.
+	// Чистый баланс еды = 12 - 24 = -12/ч.
+	v.Units = map[string]int{"militia": 20}
+	v.Reinforcements = map[string]map[string]int{"s_ally": {"biker": 2}}
+	v.ResourcesMilli = map[string]int64{
+		"concrete": 0,
+		"plastic":  0,
+		"metal":    0,
+		"food":     12_000,
+	}
+	e.armHungerCheck(v, testT0)
+
+	// Через 1 час еда доходит до нуля и включается статус голода на следующий час.
+	e.Advance(testT0 + HungerIntervalSeconds)
+	if v.ResourcesMilli["food"] != 0 {
+		t.Fatalf("food must reach 0: got %d", v.ResourcesMilli["food"])
+	}
+	if v.HungryUntilUnix != testT0+2*HungerIntervalSeconds {
+		t.Fatalf("expected hungryUntilUnix %d, got %d", testT0+2*HungerIntervalSeconds, v.HungryUntilUnix)
+	}
+	if v.Units["militia"] != 20 || v.Reinforcements["s_ally"]["biker"] != 2 {
+		t.Fatalf("hunger must not kill troops: units=%+v reinf=%+v", v.Units, v.Reinforcements)
+	}
+	// Во время голода производство не-еды -50%, производство еды не штрафуется.
+	st := e.PlayerState("p1", testT0+HungerIntervalSeconds)
+	s := st.Settlements[0]
+	if !s.Hungry || s.UpkeepPerHour != 24 {
+		t.Fatalf("expected hungry state with upkeep 24, got hungry=%v upkeep=%d", s.Hungry, s.UpkeepPerHour)
+	}
+	if s.Resources["concrete"].RatePerHour != 10 || s.Resources["plastic"].RatePerHour != 10 || s.Resources["metal"].RatePerHour != 10 {
+		t.Fatalf("expected -50%% nonfood rates during hunger, got %+v", s.Resources)
+	}
+	if s.Resources["food"].RatePerHour != -12 {
+		t.Fatalf("food production must not be penalized by hunger: got %d", s.Resources["food"].RatePerHour)
+	}
+	// Проверка снижения защиты на 50% при голоде.
+	e.World.Settlements[v.ID].HungryUntilUnix = 0
+	_, defNormal := e.settlementDefensePower(v, testT0+HungerIntervalSeconds+10)
+	v.HungryUntilUnix = testT0 + 2*HungerIntervalSeconds
+	_, defHungry := e.settlementDefensePower(v, testT0+HungerIntervalSeconds+10)
+	if defHungry != defNormal*500/1000 {
+		t.Fatalf("hunger must halve defense: normal=%d hungry=%d", defNormal, defHungry)
+	}
+
+	// За час голода бетона прибавилось 10 (а не 20), войска по-прежнему живы.
+	concreteBefore := v.ResourcesMilli["concrete"]
+	e.Advance(testT0 + 2*HungerIntervalSeconds)
+	if v.ResourcesMilli["concrete"]-concreteBefore != 10_000 {
+		t.Fatalf("expected 10 concrete accrued during hungry hour, got %d", v.ResourcesMilli["concrete"]-concreteBefore)
+	}
+	if v.Units["militia"] != 20 {
+		t.Fatalf("troops died during hunger: %+v", v.Units)
+	}
+
+	// Добавляем еду и убираем минус -> на следующей плановой проверке голод снимается.
+	v.ResourcesMilli["food"] = 500_000
+	v.Buildings["greenhouse"] = 5 // 96/ч
+	e.Advance(testT0 + 3*HungerIntervalSeconds)
+	if v.HungryUntilUnix != 0 {
+		t.Fatalf("hunger must clear once food is positive: got %d", v.HungryUntilUnix)
+	}
+}
+
+func TestBarricadeBoostsDefense(t *testing.T) {
+	e := newTestEngine(t, testT0)
+	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	v.Units = map[string]int{"militia": 10}
+	_, def0 := e.settlementDefensePower(v, testT0)
+	v.Buildings["barricade"] = 10
+	_, def10 := e.settlementDefensePower(v, testT0)
+	if def0 != 150 || def10 != 300 {
+		t.Fatalf("barricade defense mismatch: level0=%d level10=%d (want 150 and 300)", def0, def10)
 	}
 }
 

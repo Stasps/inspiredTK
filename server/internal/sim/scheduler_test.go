@@ -112,8 +112,8 @@ func TestAdvanceCatchUpUsesEventTime(t *testing.T) {
 		t.Fatalf("send march: %v", err)
 	}
 	e2.Advance(arrive + travel + 1000)
-	if len(e2.World.Marches) != 0 || v2.StationedInfantry != 16 {
-		t.Fatalf("chain must finish in one catch-up: %d marches, %d infantry", len(e2.World.Marches), v2.StationedInfantry)
+	if len(e2.World.Marches) != 0 || v2.Units["militia"] != 16 {
+		t.Fatalf("chain must finish in one catch-up: %d marches, %d militia", len(e2.World.Marches), v2.Units["militia"])
 	}
 }
 
@@ -137,7 +137,7 @@ func TestSimultaneousArrivalsResolveInScheduleOrder(t *testing.T) {
 	}
 	returning := 0
 	for _, m := range e.World.Marches {
-		returning += m.Infantry
+		returning += m.TotalUnits()
 	}
 	// Первый отряд (1 боец) погиб о целый лагерь, значит шёл первым.
 	if returning >= 10 {
@@ -163,8 +163,8 @@ func TestCancelledMarchEventIsDropped(t *testing.T) {
 	if camp.Infantry != 3 {
 		t.Fatalf("cancelled march must not fight: camp %d", camp.Infantry)
 	}
-	if v.StationedInfantry != 20 || len(e.World.Marches) != 0 {
-		t.Fatalf("troops must return once: %d infantry, %d marches", v.StationedInfantry, len(e.World.Marches))
+	if v.Units["militia"] != 20 || len(e.World.Marches) != 0 {
+		t.Fatalf("troops must return once: %d militia, %d marches", v.Units["militia"], len(e.World.Marches))
 	}
 	if len(e.World.Events) != 0 {
 		for _, ev := range e.World.Events {

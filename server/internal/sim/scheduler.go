@@ -9,21 +9,17 @@ import (
 	"inspiredtk/server/internal/domain"
 )
 
-// Планировщик событий: min-heap по (FireUnix, Seq) поверх World.Events
-// (documentation/architecture.md, «Конкурентная модель»). Тика нет: «жёсткие»
-// дедлайны (стройка, прибытие марша, действия лагеря) лежат в куче, а
-// владелец Engine вызывает Advance по таймеру ближайшего события.
-//
+// Планировщик событий: min-heap по (FireUnix, Seq) поверх World.Events.
 // Отменённое событие из кучи не удаляется: сущность хранит id своего
 // актуального события, и обработчик отбрасывает событие с другим id.
 
 // eventEntityType - тип сущности, которой адресован каждый вид события.
-// Заодно это полный список известных видов.
 var eventEntityType = map[domain.EventKind]string{
 	domain.EventBuildFinish: "settlement",
 	domain.EventMarchArrive: "march",
 	domain.EventCampAct:     "camp",
 	domain.EventHireFinish:  "settlement",
+	domain.EventHungerCheck: "settlement",
 }
 
 // eventQueue реализует heap.Interface поверх среза событий мира.
@@ -56,13 +52,6 @@ func (e *Engine) queue() *eventQueue {
 }
 
 // schedule ставит событие в планировщик.
-// Parameters:
-//   - kind: вид события
-//   - entityID: сущность, которой оно адресовано
-//   - fireUnix: серверное время срабатывания
-//
-// Returns: id события; сущность хранит его, чтобы отличать актуальное
-// событие от отменённого.
 func (e *Engine) schedule(kind domain.EventKind, entityID string, fireUnix int64) string {
 	entityType, ok := eventEntityType[kind]
 	if !ok {
@@ -82,8 +71,6 @@ func (e *Engine) schedule(kind domain.EventKind, entityID string, fireUnix int64
 }
 
 // NextEventUnix возвращает время ближайшего события планировщика.
-//
-// Returns: время срабатывания и true; (0, false), если событий нет.
 func (e *Engine) NextEventUnix() (int64, bool) {
 	if len(e.World.Events) == 0 {
 		return 0, false
@@ -92,14 +79,6 @@ func (e *Engine) NextEventUnix() (int64, bool) {
 }
 
 // Advance применяет все события с FireUnix <= now по порядку (FireUnix, Seq).
-// Обработчик получает игровым временем FireUnix события, а не now: опоздание
-// обработки (простой сервера, занятый цикл) не сдвигает цепочки событий.
-// События, порождённые обработчиками и уже просроченные, применяются в этом
-// же вызове. Вызывать перед каждой командой и по таймеру ближайшего события.
-// Parameters:
-//   - now: серверное время (единственный источник времени)
-//
-// Returns: число снятых с кучи событий, включая отменённые.
 func (e *Engine) Advance(now int64) int {
 	fired := 0
 	for len(e.World.Events) > 0 && e.World.Events[0].FireUnix <= now {
@@ -126,7 +105,14 @@ func (e *Engine) dispatch(ev *domain.ScheduledEvent) {
 		}
 		v.TrainEventID = ""
 		e.applyTraining(v, ev.FireUnix)
+		e.armHungerCheck(v, ev.FireUnix)
 		e.touch(v.PlayerID)
+	case domain.EventHungerCheck:
+		v := e.World.Settlements[ev.EntityID]
+		if v == nil || v.HungerEventID != ev.ID {
+			return
+		}
+		e.actHungerCheck(v, ev.FireUnix)
 	case domain.EventMarchArrive:
 		m := e.World.Marches[ev.EntityID]
 		if m == nil || m.EventID != ev.ID {
@@ -148,9 +134,7 @@ func (e *Engine) dispatch(ev *domain.ScheduledEvent) {
 }
 
 // restoreSchedule восстанавливает кучу после загрузки мира и досоздаёт
-// события для дедлайнов, у которых их нет: новый мир, снапшот старого
-// формата (без events) или сущности, добавленные в обход команд.
-// Порядок обхода отсортирован, поэтому id новых событий детерминированы.
+// события для дедлайнов, у которых их нет.
 func (e *Engine) restoreSchedule() {
 	pending := make(map[string]bool, len(e.World.Events))
 	for i, ev := range e.World.Events {
@@ -169,8 +153,14 @@ func (e *Engine) restoreSchedule() {
 		if job := v.BuildJob; job != nil && !pending[job.EventID] {
 			job.EventID = e.schedule(domain.EventBuildFinish, v.ID, job.FinishUnix)
 		}
-		if v.TrainQueueRemaining > 0 && !pending[v.TrainEventID] {
+		if len(v.TrainQueue) > 0 && !pending[v.TrainEventID] {
 			e.scheduleTrainingEnd(v)
+		}
+		if v.HungerCheckUnix > 0 && !pending[v.HungerEventID] {
+			v.HungerEventID = e.schedule(domain.EventHungerCheck, v.ID, v.HungerCheckUnix)
+		} else if !pending[v.HungerEventID] {
+			v.HungerEventID = ""
+			e.armHungerCheck(v, v.LastSettledUnix)
 		}
 	}
 

@@ -1,66 +1,280 @@
 {
-  "balanceNote": "PLACEHOLDER: стоимости, времена и производство не сбалансированы, подлежат правке балансировщиком. Здания и уровни - по documentation/game-design.md (MVP-0).",
+  "balanceNote": "PLACEHOLDER: стоимости, времена, вместимость и производство - черновик ранней альфы (17 зданий из documentation/entity-ids.md), подлежат балансировке по Travian Kingdoms. Уровни 1-5 у базовых зданий сохранены для совместимости с тестами.",
   "buildings": [
     {
       "id": "hq",
-      "maxLevel": 5,
+      "maxLevel": 10,
       "levels": [
         { "level": 1, "cost": { "concrete": 70, "plastic": 40, "metal": 20 }, "buildSeconds": 60, "buildFactorPerMille": 1000 },
         { "level": 2, "cost": { "concrete": 90, "plastic": 50, "metal": 25 }, "buildSeconds": 90, "buildFactorPerMille": 900 },
         { "level": 3, "cost": { "concrete": 120, "plastic": 70, "metal": 35 }, "buildSeconds": 120, "buildFactorPerMille": 800 },
         { "level": 4, "cost": { "concrete": 160, "plastic": 90, "metal": 45 }, "buildSeconds": 180, "buildFactorPerMille": 700 },
-        { "level": 5, "cost": { "concrete": 210, "plastic": 120, "metal": 60 }, "buildSeconds": 240, "buildFactorPerMille": 600 }
+        { "level": 5, "cost": { "concrete": 210, "plastic": 120, "metal": 60 }, "buildSeconds": 240, "buildFactorPerMille": 600 },
+        { "level": 6, "cost": { "concrete": 290, "plastic": 165, "metal": 85 }, "buildSeconds": 330, "buildFactorPerMille": 550 },
+        { "level": 7, "cost": { "concrete": 410, "plastic": 230, "metal": 120 }, "buildSeconds": 450, "buildFactorPerMille": 500 },
+        { "level": 8, "cost": { "concrete": 575, "plastic": 325, "metal": 165 }, "buildSeconds": 620, "buildFactorPerMille": 450 },
+        { "level": 9, "cost": { "concrete": 805, "plastic": 455, "metal": 230 }, "buildSeconds": 840, "buildFactorPerMille": 400 },
+        { "level": 10, "cost": { "concrete": 1125, "plastic": 635, "metal": 320 }, "buildSeconds": 1140, "buildFactorPerMille": 350 }
       ]
     },
     {
       "id": "rubble_crusher",
-      "maxLevel": 5,
+      "maxLevel": 10,
       "productionResource": "concrete",
       "levels": [
         { "level": 1, "cost": { "concrete": 40, "plastic": 10, "metal": 5 }, "buildSeconds": 60, "productionPerHour": 10 },
         { "level": 2, "cost": { "concrete": 65, "plastic": 15, "metal": 10 }, "buildSeconds": 90, "productionPerHour": 20 },
         { "level": 3, "cost": { "concrete": 110, "plastic": 25, "metal": 15 }, "buildSeconds": 120, "productionPerHour": 35 },
         { "level": 4, "cost": { "concrete": 185, "plastic": 40, "metal": 25 }, "buildSeconds": 180, "productionPerHour": 55 },
-        { "level": 5, "cost": { "concrete": 310, "plastic": 70, "metal": 40 }, "buildSeconds": 240, "productionPerHour": 80 }
+        { "level": 5, "cost": { "concrete": 310, "plastic": 70, "metal": 40 }, "buildSeconds": 240, "productionPerHour": 80 },
+        { "level": 6, "cost": { "concrete": 520, "plastic": 115, "metal": 65 }, "buildSeconds": 340, "productionPerHour": 110 },
+        { "level": 7, "cost": { "concrete": 870, "plastic": 195, "metal": 110 }, "buildSeconds": 480, "productionPerHour": 145 },
+        { "level": 8, "cost": { "concrete": 1450, "plastic": 325, "metal": 185 }, "buildSeconds": 680, "productionPerHour": 190 },
+        { "level": 9, "cost": { "concrete": 2420, "plastic": 545, "metal": 310 }, "buildSeconds": 960, "productionPerHour": 245 },
+        { "level": 10, "cost": { "concrete": 4040, "plastic": 910, "metal": 520 }, "buildSeconds": 1350, "productionPerHour": 310 }
+      ]
+    },
+    {
+      "id": "plastic_recycler",
+      "maxLevel": 10,
+      "productionResource": "plastic",
+      "levels": [
+        { "level": 1, "cost": { "concrete": 40, "plastic": 15, "metal": 10 }, "buildSeconds": 60, "productionPerHour": 10 },
+        { "level": 2, "cost": { "concrete": 65, "plastic": 25, "metal": 15 }, "buildSeconds": 90, "productionPerHour": 20 },
+        { "level": 3, "cost": { "concrete": 110, "plastic": 40, "metal": 25 }, "buildSeconds": 120, "productionPerHour": 35 },
+        { "level": 4, "cost": { "concrete": 185, "plastic": 65, "metal": 40 }, "buildSeconds": 180, "productionPerHour": 55 },
+        { "level": 5, "cost": { "concrete": 310, "plastic": 110, "metal": 70 }, "buildSeconds": 240, "productionPerHour": 80 },
+        { "level": 6, "cost": { "concrete": 520, "plastic": 185, "metal": 115 }, "buildSeconds": 340, "productionPerHour": 110 },
+        { "level": 7, "cost": { "concrete": 870, "plastic": 310, "metal": 195 }, "buildSeconds": 480, "productionPerHour": 145 },
+        { "level": 8, "cost": { "concrete": 1450, "plastic": 520, "metal": 325 }, "buildSeconds": 680, "productionPerHour": 190 },
+        { "level": 9, "cost": { "concrete": 2420, "plastic": 870, "metal": 545 }, "buildSeconds": 960, "productionPerHour": 245 },
+        { "level": 10, "cost": { "concrete": 4040, "plastic": 1450, "metal": 910 }, "buildSeconds": 1350, "productionPerHour": 310 }
+      ]
+    },
+    {
+      "id": "scrapyard",
+      "maxLevel": 10,
+      "productionResource": "metal",
+      "levels": [
+        { "level": 1, "cost": { "concrete": 50, "plastic": 20, "metal": 5 }, "buildSeconds": 70, "productionPerHour": 10 },
+        { "level": 2, "cost": { "concrete": 85, "plastic": 35, "metal": 10 }, "buildSeconds": 105, "productionPerHour": 20 },
+        { "level": 3, "cost": { "concrete": 140, "plastic": 55, "metal": 15 }, "buildSeconds": 140, "productionPerHour": 35 },
+        { "level": 4, "cost": { "concrete": 235, "plastic": 90, "metal": 25 }, "buildSeconds": 200, "productionPerHour": 55 },
+        { "level": 5, "cost": { "concrete": 390, "plastic": 150, "metal": 40 }, "buildSeconds": 280, "productionPerHour": 80 },
+        { "level": 6, "cost": { "concrete": 650, "plastic": 250, "metal": 65 }, "buildSeconds": 390, "productionPerHour": 110 },
+        { "level": 7, "cost": { "concrete": 1085, "plastic": 420, "metal": 110 }, "buildSeconds": 550, "productionPerHour": 145 },
+        { "level": 8, "cost": { "concrete": 1810, "plastic": 700, "metal": 185 }, "buildSeconds": 770, "productionPerHour": 190 },
+        { "level": 9, "cost": { "concrete": 3025, "plastic": 1170, "metal": 310 }, "buildSeconds": 1080, "productionPerHour": 245 },
+        { "level": 10, "cost": { "concrete": 5050, "plastic": 1955, "metal": 520 }, "buildSeconds": 1520, "productionPerHour": 310 }
       ]
     },
     {
       "id": "greenhouse",
-      "maxLevel": 5,
+      "maxLevel": 10,
       "productionResource": "food",
       "levels": [
         { "level": 1, "cost": { "concrete": 45, "plastic": 20, "metal": 5 }, "buildSeconds": 60, "productionPerHour": 12 },
         { "level": 2, "cost": { "concrete": 70, "plastic": 30, "metal": 10 }, "buildSeconds": 90, "productionPerHour": 24 },
         { "level": 3, "cost": { "concrete": 120, "plastic": 50, "metal": 15 }, "buildSeconds": 120, "productionPerHour": 42 },
         { "level": 4, "cost": { "concrete": 200, "plastic": 85, "metal": 25 }, "buildSeconds": 180, "productionPerHour": 66 },
-        { "level": 5, "cost": { "concrete": 335, "plastic": 140, "metal": 40 }, "buildSeconds": 240, "productionPerHour": 96 }
-      ]
-    },
-    {
-      "id": "barracks",
-      "maxLevel": 3,
-      "levels": [
-        { "level": 1, "cost": { "concrete": 150, "plastic": 80, "metal": 60 }, "buildSeconds": 120, "slots": 20 },
-        { "level": 2, "cost": { "concrete": 190, "plastic": 100, "metal": 75 }, "buildSeconds": 180, "slots": 20 },
-        { "level": 3, "cost": { "concrete": 240, "plastic": 130, "metal": 95 }, "buildSeconds": 240, "slots": 20 }
-      ]
-    },
-    {
-      "id": "food_store",
-      "maxLevel": 3,
-      "levels": [
-        { "level": 1, "cost": { "concrete": 100, "plastic": 60, "metal": 30 }, "buildSeconds": 90, "slots": 50 },
-        { "level": 2, "cost": { "concrete": 130, "plastic": 75, "metal": 40 }, "buildSeconds": 120, "slots": 50 },
-        { "level": 3, "cost": { "concrete": 165, "plastic": 95, "metal": 50 }, "buildSeconds": 180, "slots": 50 }
+        { "level": 5, "cost": { "concrete": 335, "plastic": 140, "metal": 40 }, "buildSeconds": 240, "productionPerHour": 96 },
+        { "level": 6, "cost": { "concrete": 560, "plastic": 235, "metal": 65 }, "buildSeconds": 340, "productionPerHour": 130 },
+        { "level": 7, "cost": { "concrete": 935, "plastic": 390, "metal": 110 }, "buildSeconds": 480, "productionPerHour": 175 },
+        { "level": 8, "cost": { "concrete": 1560, "plastic": 650, "metal": 185 }, "buildSeconds": 680, "productionPerHour": 230 },
+        { "level": 9, "cost": { "concrete": 2605, "plastic": 1085, "metal": 310 }, "buildSeconds": 960, "productionPerHour": 295 },
+        { "level": 10, "cost": { "concrete": 4350, "plastic": 1810, "metal": 520 }, "buildSeconds": 1350, "productionPerHour": 370 }
       ]
     },
     {
       "id": "warehouse",
-      "maxLevel": 3,
+      "maxLevel": 10,
+      "storageCategory": "nonfood",
       "levels": [
-        { "level": 1, "cost": { "concrete": 120, "plastic": 70, "metal": 35 }, "buildSeconds": 100, "capacity": 1000 },
-        { "level": 2, "cost": { "concrete": 155, "plastic": 90, "metal": 45 }, "buildSeconds": 140, "capacity": 2500 },
-        { "level": 3, "cost": { "concrete": 200, "plastic": 115, "metal": 60 }, "buildSeconds": 200, "capacity": 5000 }
+        { "level": 1, "cost": { "concrete": 120, "plastic": 70, "metal": 35 }, "buildSeconds": 100, "capacity": 2000 },
+        { "level": 2, "cost": { "concrete": 155, "plastic": 90, "metal": 45 }, "buildSeconds": 140, "capacity": 3200 },
+        { "level": 3, "cost": { "concrete": 200, "plastic": 115, "metal": 60 }, "buildSeconds": 200, "capacity": 5000 },
+        { "level": 4, "cost": { "concrete": 280, "plastic": 160, "metal": 85 }, "buildSeconds": 280, "capacity": 7500 },
+        { "level": 5, "cost": { "concrete": 390, "plastic": 225, "metal": 120 }, "buildSeconds": 390, "capacity": 11000 },
+        { "level": 6, "cost": { "concrete": 545, "plastic": 315, "metal": 165 }, "buildSeconds": 540, "capacity": 16000 },
+        { "level": 7, "cost": { "concrete": 765, "plastic": 440, "metal": 230 }, "buildSeconds": 750, "capacity": 23000 },
+        { "level": 8, "cost": { "concrete": 1070, "plastic": 615, "metal": 325 }, "buildSeconds": 1040, "capacity": 33000 },
+        { "level": 9, "cost": { "concrete": 1500, "plastic": 860, "metal": 455 }, "buildSeconds": 1440, "capacity": 46000 },
+        { "level": 10, "cost": { "concrete": 2100, "plastic": 1205, "metal": 635 }, "buildSeconds": 1980, "capacity": 64000 }
+      ]
+    },
+    {
+      "id": "food_store",
+      "maxLevel": 10,
+      "storageCategory": "food",
+      "levels": [
+        { "level": 1, "cost": { "concrete": 100, "plastic": 60, "metal": 30 }, "buildSeconds": 90, "capacity": 2000 },
+        { "level": 2, "cost": { "concrete": 130, "plastic": 75, "metal": 40 }, "buildSeconds": 120, "capacity": 3200 },
+        { "level": 3, "cost": { "concrete": 165, "plastic": 95, "metal": 50 }, "buildSeconds": 180, "capacity": 5000 },
+        { "level": 4, "cost": { "concrete": 230, "plastic": 135, "metal": 70 }, "buildSeconds": 250, "capacity": 7500 },
+        { "level": 5, "cost": { "concrete": 325, "plastic": 190, "metal": 100 }, "buildSeconds": 350, "capacity": 11000 },
+        { "level": 6, "cost": { "concrete": 455, "plastic": 265, "metal": 140 }, "buildSeconds": 490, "capacity": 16000 },
+        { "level": 7, "cost": { "concrete": 635, "plastic": 370, "metal": 195 }, "buildSeconds": 680, "capacity": 23000 },
+        { "level": 8, "cost": { "concrete": 890, "plastic": 520, "metal": 275 }, "buildSeconds": 940, "capacity": 33000 },
+        { "level": 9, "cost": { "concrete": 1245, "plastic": 725, "metal": 385 }, "buildSeconds": 1300, "capacity": 46000 },
+        { "level": 10, "cost": { "concrete": 1745, "plastic": 1015, "metal": 540 }, "buildSeconds": 1800, "capacity": 64000 }
+      ]
+    },
+    {
+      "id": "barracks",
+      "maxLevel": 10,
+      "levels": [
+        { "level": 1, "cost": { "concrete": 150, "plastic": 80, "metal": 60 }, "buildSeconds": 120 },
+        { "level": 2, "cost": { "concrete": 190, "plastic": 100, "metal": 75 }, "buildSeconds": 180 },
+        { "level": 3, "cost": { "concrete": 240, "plastic": 130, "metal": 95 }, "buildSeconds": 240 },
+        { "level": 4, "cost": { "concrete": 335, "plastic": 180, "metal": 135 }, "buildSeconds": 330 },
+        { "level": 5, "cost": { "concrete": 470, "plastic": 255, "metal": 185 }, "buildSeconds": 450 },
+        { "level": 6, "cost": { "concrete": 660, "plastic": 355, "metal": 260 }, "buildSeconds": 620 },
+        { "level": 7, "cost": { "concrete": 925, "plastic": 495, "metal": 365 }, "buildSeconds": 840 },
+        { "level": 8, "cost": { "concrete": 1295, "plastic": 695, "metal": 510 }, "buildSeconds": 1140 },
+        { "level": 9, "cost": { "concrete": 1815, "plastic": 975, "metal": 715 }, "buildSeconds": 1540 },
+        { "level": 10, "cost": { "concrete": 2540, "plastic": 1365, "metal": 1000 }, "buildSeconds": 2080 }
+      ]
+    },
+    {
+      "id": "motor_depot",
+      "maxLevel": 10,
+      "requires": { "hq": 3, "barracks": 3 },
+      "levels": [
+        { "level": 1, "cost": { "concrete": 260, "plastic": 140, "metal": 220 }, "buildSeconds": 180 },
+        { "level": 2, "cost": { "concrete": 335, "plastic": 180, "metal": 280 }, "buildSeconds": 240 },
+        { "level": 3, "cost": { "concrete": 425, "plastic": 230, "metal": 360 }, "buildSeconds": 320 },
+        { "level": 4, "cost": { "concrete": 545, "plastic": 295, "metal": 460 }, "buildSeconds": 420 },
+        { "level": 5, "cost": { "concrete": 700, "plastic": 375, "metal": 590 }, "buildSeconds": 550 },
+        { "level": 6, "cost": { "concrete": 895, "plastic": 480, "metal": 755 }, "buildSeconds": 720 },
+        { "level": 7, "cost": { "concrete": 1145, "plastic": 615, "metal": 970 }, "buildSeconds": 940 },
+        { "level": 8, "cost": { "concrete": 1465, "plastic": 790, "metal": 1240 }, "buildSeconds": 1220 },
+        { "level": 9, "cost": { "concrete": 1875, "plastic": 1010, "metal": 1585 }, "buildSeconds": 1580 },
+        { "level": 10, "cost": { "concrete": 2400, "plastic": 1290, "metal": 2030 }, "buildSeconds": 2040 }
+      ]
+    },
+    {
+      "id": "workshop",
+      "maxLevel": 10,
+      "requires": { "hq": 5, "barracks": 3 },
+      "levels": [
+        { "level": 1, "cost": { "concrete": 460, "plastic": 510, "metal": 600 }, "buildSeconds": 240 },
+        { "level": 2, "cost": { "concrete": 590, "plastic": 655, "metal": 770 }, "buildSeconds": 320 },
+        { "level": 3, "cost": { "concrete": 755, "plastic": 835, "metal": 985 }, "buildSeconds": 420 },
+        { "level": 4, "cost": { "concrete": 965, "plastic": 1070, "metal": 1260 }, "buildSeconds": 550 },
+        { "level": 5, "cost": { "concrete": 1235, "plastic": 1370, "metal": 1610 }, "buildSeconds": 720 },
+        { "level": 6, "cost": { "concrete": 1580, "plastic": 1750, "metal": 2060 }, "buildSeconds": 940 },
+        { "level": 7, "cost": { "concrete": 2025, "plastic": 2245, "metal": 2640 }, "buildSeconds": 1220 },
+        { "level": 8, "cost": { "concrete": 2590, "plastic": 2870, "metal": 3380 }, "buildSeconds": 1580 },
+        { "level": 9, "cost": { "concrete": 3315, "plastic": 3675, "metal": 4325 }, "buildSeconds": 2040 },
+        { "level": 10, "cost": { "concrete": 4245, "plastic": 4705, "metal": 5535 }, "buildSeconds": 2620 }
+      ]
+    },
+    {
+      "id": "barricade",
+      "maxLevel": 10,
+      "isWall": true,
+      "levels": [
+        { "level": 1, "cost": { "concrete": 160, "plastic": 100, "metal": 80 }, "buildSeconds": 120 },
+        { "level": 2, "cost": { "concrete": 205, "plastic": 130, "metal": 100 }, "buildSeconds": 165 },
+        { "level": 3, "cost": { "concrete": 260, "plastic": 165, "metal": 130 }, "buildSeconds": 225 },
+        { "level": 4, "cost": { "concrete": 335, "plastic": 210, "metal": 170 }, "buildSeconds": 300 },
+        { "level": 5, "cost": { "concrete": 430, "plastic": 270, "metal": 215 }, "buildSeconds": 400 },
+        { "level": 6, "cost": { "concrete": 550, "plastic": 345, "metal": 275 }, "buildSeconds": 530 },
+        { "level": 7, "cost": { "concrete": 705, "plastic": 440, "metal": 350 }, "buildSeconds": 700 },
+        { "level": 8, "cost": { "concrete": 900, "plastic": 565, "metal": 450 }, "buildSeconds": 920 },
+        { "level": 9, "cost": { "concrete": 1155, "plastic": 720, "metal": 575 }, "buildSeconds": 1200 },
+        { "level": 10, "cost": { "concrete": 1475, "plastic": 920, "metal": 740 }, "buildSeconds": 1560 }
+      ]
+    },
+    {
+      "id": "trading_post",
+      "maxLevel": 10,
+      "requires": { "hq": 3, "warehouse": 1, "food_store": 1 },
+      "levels": [
+        { "level": 1, "cost": { "concrete": 160, "plastic": 140, "metal": 240 }, "buildSeconds": 160 },
+        { "level": 2, "cost": { "concrete": 205, "plastic": 180, "metal": 305 }, "buildSeconds": 220 },
+        { "level": 3, "cost": { "concrete": 265, "plastic": 230, "metal": 390 }, "buildSeconds": 295 },
+        { "level": 4, "cost": { "concrete": 340, "plastic": 295, "metal": 500 }, "buildSeconds": 390 },
+        { "level": 5, "cost": { "concrete": 435, "plastic": 380, "metal": 640 }, "buildSeconds": 510 },
+        { "level": 6, "cost": { "concrete": 555, "plastic": 485, "metal": 820 }, "buildSeconds": 665 },
+        { "level": 7, "cost": { "concrete": 710, "plastic": 620, "metal": 1050 }, "buildSeconds": 865 },
+        { "level": 8, "cost": { "concrete": 910, "plastic": 795, "metal": 1345 }, "buildSeconds": 1120 },
+        { "level": 9, "cost": { "concrete": 1165, "plastic": 1020, "metal": 1720 }, "buildSeconds": 1440 },
+        { "level": 10, "cost": { "concrete": 1490, "plastic": 1305, "metal": 2200 }, "buildSeconds": 1850 }
+      ]
+    },
+    {
+      "id": "relay_tower",
+      "maxLevel": 10,
+      "requires": { "hq": 5 },
+      "levels": [
+        { "level": 1, "cost": { "concrete": 720, "plastic": 685, "metal": 645, "food": 250 }, "buildSeconds": 300 },
+        { "level": 2, "cost": { "concrete": 920, "plastic": 875, "metal": 825, "food": 320 }, "buildSeconds": 400 },
+        { "level": 3, "cost": { "concrete": 1180, "plastic": 1120, "metal": 1055, "food": 410 }, "buildSeconds": 530 },
+        { "level": 4, "cost": { "concrete": 1510, "plastic": 1435, "metal": 1350, "food": 525 }, "buildSeconds": 700 },
+        { "level": 5, "cost": { "concrete": 1935, "plastic": 1835, "metal": 1730, "food": 670 }, "buildSeconds": 920 },
+        { "level": 6, "cost": { "concrete": 2475, "plastic": 2350, "metal": 2215, "food": 860 }, "buildSeconds": 1200 },
+        { "level": 7, "cost": { "concrete": 3170, "plastic": 3010, "metal": 2835, "food": 1100 }, "buildSeconds": 1560 },
+        { "level": 8, "cost": { "concrete": 4055, "plastic": 3850, "metal": 3630, "food": 1405 }, "buildSeconds": 2020 },
+        { "level": 9, "cost": { "concrete": 5190, "plastic": 4930, "metal": 4645, "food": 1800 }, "buildSeconds": 2600 },
+        { "level": 10, "cost": { "concrete": 6645, "plastic": 6310, "metal": 5945, "food": 2305 }, "buildSeconds": 3340 }
+      ]
+    },
+    {
+      "id": "central_kitchen",
+      "maxLevel": 10,
+      "bonusResource": "food",
+      "requires": { "greenhouse": 5 },
+      "levels": [
+        { "level": 1, "cost": { "concrete": 500, "plastic": 440, "metal": 380, "food": 200 }, "buildSeconds": 240, "productionBonusPerMille": 50 },
+        { "level": 2, "cost": { "concrete": 700, "plastic": 615, "metal": 530, "food": 280 }, "buildSeconds": 340, "productionBonusPerMille": 100 },
+        { "level": 3, "cost": { "concrete": 980, "plastic": 860, "metal": 745, "food": 390 }, "buildSeconds": 470, "productionBonusPerMille": 150 },
+        { "level": 4, "cost": { "concrete": 1370, "plastic": 1205, "metal": 1045, "food": 545 }, "buildSeconds": 640, "productionBonusPerMille": 200 },
+        { "level": 5, "cost": { "concrete": 1920, "plastic": 1690, "metal": 1460, "food": 765 }, "buildSeconds": 870, "productionBonusPerMille": 250 },
+        { "level": 6, "cost": { "concrete": 2690, "plastic": 2365, "metal": 2045, "food": 1070 }, "buildSeconds": 1180, "productionBonusPerMille": 300 },
+        { "level": 7, "cost": { "concrete": 3765, "plastic": 3310, "metal": 2865, "food": 1500 }, "buildSeconds": 1590, "productionBonusPerMille": 350 },
+        { "level": 8, "cost": { "concrete": 5270, "plastic": 4635, "metal": 4010, "food": 2100 }, "buildSeconds": 2140, "productionBonusPerMille": 400 },
+        { "level": 9, "cost": { "concrete": 7380, "plastic": 6490, "metal": 5615, "food": 2940 }, "buildSeconds": 2860, "productionBonusPerMille": 450 },
+        { "level": 10, "cost": { "concrete": 10330, "plastic": 9085, "metal": 7860, "food": 4115 }, "buildSeconds": 3820, "productionBonusPerMille": 500 }
+      ]
+    },
+    {
+      "id": "polymer_plant",
+      "maxLevel": 5,
+      "bonusResource": "plastic",
+      "requires": { "hq": 5, "plastic_recycler": 5 },
+      "levels": [
+        { "level": 1, "cost": { "concrete": 440, "plastic": 480, "metal": 320, "food": 50 }, "buildSeconds": 240, "productionBonusPerMille": 50 },
+        { "level": 2, "cost": { "concrete": 790, "plastic": 865, "metal": 575, "food": 90 }, "buildSeconds": 400, "productionBonusPerMille": 100 },
+        { "level": 3, "cost": { "concrete": 1425, "plastic": 1555, "metal": 1035, "food": 160 }, "buildSeconds": 650, "productionBonusPerMille": 150 },
+        { "level": 4, "cost": { "concrete": 2565, "plastic": 2800, "metal": 1865, "food": 290 }, "buildSeconds": 1020, "productionBonusPerMille": 200 },
+        { "level": 5, "cost": { "concrete": 4620, "plastic": 5040, "metal": 3360, "food": 525 }, "buildSeconds": 1580, "productionBonusPerMille": 250 }
+      ]
+    },
+    {
+      "id": "concrete_plant",
+      "maxLevel": 5,
+      "bonusResource": "concrete",
+      "requires": { "hq": 5, "rubble_crusher": 5 },
+      "levels": [
+        { "level": 1, "cost": { "concrete": 520, "plastic": 380, "metal": 290, "food": 90 }, "buildSeconds": 240, "productionBonusPerMille": 50 },
+        { "level": 2, "cost": { "concrete": 935, "plastic": 685, "metal": 520, "food": 160 }, "buildSeconds": 400, "productionBonusPerMille": 100 },
+        { "level": 3, "cost": { "concrete": 1685, "plastic": 1230, "metal": 940, "food": 290 }, "buildSeconds": 650, "productionBonusPerMille": 150 },
+        { "level": 4, "cost": { "concrete": 3035, "plastic": 2215, "metal": 1690, "food": 525 }, "buildSeconds": 1020, "productionBonusPerMille": 200 },
+        { "level": 5, "cost": { "concrete": 5460, "plastic": 3990, "metal": 3045, "food": 945 }, "buildSeconds": 1580, "productionBonusPerMille": 250 }
+      ]
+    },
+    {
+      "id": "foundry",
+      "maxLevel": 5,
+      "bonusResource": "metal",
+      "requires": { "hq": 5, "scrapyard": 5 },
+      "levels": [
+        { "level": 1, "cost": { "concrete": 200, "plastic": 450, "metal": 510, "food": 120 }, "buildSeconds": 240, "productionBonusPerMille": 50 },
+        { "level": 2, "cost": { "concrete": 360, "plastic": 810, "metal": 920, "food": 215 }, "buildSeconds": 400, "productionBonusPerMille": 100 },
+        { "level": 3, "cost": { "concrete": 650, "plastic": 1460, "metal": 1650, "food": 390 }, "buildSeconds": 650, "productionBonusPerMille": 150 },
+        { "level": 4, "cost": { "concrete": 1165, "plastic": 2625, "metal": 2975, "food": 700 }, "buildSeconds": 1020, "productionBonusPerMille": 200 },
+        { "level": 5, "cost": { "concrete": 2100, "plastic": 4725, "metal": 5355, "food": 1260 }, "buildSeconds": 1580, "productionBonusPerMille": 250 }
       ]
     }
   ]

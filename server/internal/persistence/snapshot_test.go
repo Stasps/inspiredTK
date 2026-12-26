@@ -34,14 +34,14 @@ func testWorld() *domain.World {
 		},
 		Settlements: map[string]*domain.Settlement{
 			"s1": {
-				ID: "s1", PlayerID: "p1", X: 0, Y: 1,
+				ID: "s1", PlayerID: "p1", Name: "Settlement of P1", X: 0, Y: 1,
 				Buildings:           map[string]int{"hq": 1, "rubble_crusher": 2},
 				ResourcesMilli:      map[string]int64{"concrete": 510_000, "food": 999_999},
 				LastSettledUnix:     1_700_003_600,
 				BuildJob:            &domain.BuildJob{BuildingKey: "greenhouse", TargetLevel: 1, FinishUnix: 1_700_010_000, EventID: "e1"},
-				TrainQueueRemaining: 2,
+				TrainQueue:          []domain.TrainOrder{{UnitType: "militia", Count: 2}},
 				TrainNextFinishUnix: 1_700_004_000,
-				StationedInfantry:   5,
+				Units:               map[string]int{"militia": 5},
 			},
 		},
 		Camps: map[string]*domain.Camp{

@@ -125,16 +125,22 @@ func TestJournalReplayGivesSameWorld(t *testing.T) {
 }
 
 // Чтение состояния игрока не меняет мир, даже если с прошлого изменения
-// прошло время и стройка уже должна была закончиться.
+// прошло время и стройка, тренировка или голод уже должны были сработать.
 func TestReadDoesNotChangeWorld(t *testing.T) {
 	e := newTestEngine(t, testT0)
 	e.Cfg.World.BaseProductionPerHour = 7
 	v := newPlayerSettlement(t, e, "p1", 10, 10, testT0)
+	v.Buildings["barracks"] = 1
+	v.Units = map[string]int{"militia": 15}
+	v.ResourcesMilli["food"] = 10_000
+	v.TrainQueue = []domain.TrainOrder{{UnitType: "militia", Count: 1}, {UnitType: "guard", Count: 1}}
+	v.TrainNextFinishUnix = testT0 + 30
+	v.HungerCheckUnix = testT0 + HungerIntervalSeconds
 	if err := e.StartConstruction("p1", v.ID, "hq", testT0); err != nil {
 		t.Fatalf("start construction: %v", err)
 	}
 	before := worldJSON(t, e.World)
-	later := v.BuildJob.FinishUnix + 999
+	later := testT0 + 2*HungerIntervalSeconds
 	st := e.PlayerState("p1", later)
 	if after := worldJSON(t, e.World); after != before {
 		t.Fatal("PlayerState changed the world")
@@ -143,6 +149,12 @@ func TestReadDoesNotChangeWorld(t *testing.T) {
 	s := st.Settlements[0]
 	if s.BuildJob != nil {
 		t.Fatalf("snapshot still shows the finished construction: %+v", s.BuildJob)
+	}
+	if s.Units["militia"] != 16 || s.Units["guard"] != 1 {
+		t.Fatalf("snapshot training queue not projected: %+v", s.Units)
+	}
+	if !s.Hungry {
+		t.Fatalf("snapshot hunger check not projected: %+v", s)
 	}
 	if s.Resources["concrete"].AmountMilli <= v.ResourcesMilli["concrete"] {
 		t.Fatalf("snapshot resources not accrued: %d <= %d", s.Resources["concrete"].AmountMilli, v.ResourcesMilli["concrete"])
@@ -224,5 +236,55 @@ func TestJournalReplayWithMarchesAndReinforcements(t *testing.T) {
 	}
 	if r.failed != 0 {
 		t.Fatalf("expected all commands to succeed, got %d failed", r.failed)
+	}
+}
+
+func TestJournalReplayV030Gameplay(t *testing.T) {
+	live := newTestEngine(t, testT0)
+	live.Cfg.World.DebugMode = true
+	live.Cfg.World.BaseProductionPerHour = 10
+	snapshot := worldJSON(t, live.World)
+
+	r := &liveRun{t: t, e: live}
+	r.cmd(testT0, "alice", CmdJoinPlayer, nil)
+	r.cmd(testT0+1, "bob", CmdJoinPlayer, nil)
+	alice, bob := r.settlement("alice"), r.settlement("bob")
+	bobS := live.World.Settlements[bob]
+
+	r.cmd(testT0+2, "alice", "add_resources", map[string]any{"settlementId": alice, "concrete": 5000, "plastic": 5000, "metal": 5000, "food": 1000})
+	r.cmd(testT0+3, "alice", "upgrade_building", map[string]any{"settlementId": alice, "building": "barracks"})
+	r.cmd(testT0+4, "alice", "finish_now", map[string]any{"settlementId": alice})
+	r.cmd(testT0+5, "alice", "upgrade_building", map[string]any{"settlementId": alice, "building": "warehouse"})
+	r.cmd(testT0+6, "alice", "finish_now", map[string]any{"settlementId": alice})
+	r.cmd(testT0+7, "alice", "train_unit", map[string]any{"settlementId": alice, "unit": "militia", "count": 15})
+	r.cmd(testT0+8, "alice", "train_unit", map[string]any{"settlementId": alice, "unit": "guard", "count": 5})
+	r.read(testT0 + 100)
+	r.cmd(testT0+200, "alice", "finish_now", map[string]any{"settlementId": alice})
+	// PvP-нападение и грабёж поселения bob.
+	r.cmd(testT0+210, "alice", "send_march", map[string]any{
+		"settlementId": alice, "type": "attack", "toX": bobS.X, "toY": bobS.Y, "units": map[string]any{"militia": 5, "guard": 2},
+	})
+	// Пропускаем несколько часов, чтобы прошли бой, возврат и голод (10 еды/ч vs 13 прокорм).
+	r.cmd(testT0+300, "alice", "skip_time", map[string]any{"seconds": 4 * 3600})
+	r.read(testT0 + 301)
+	final := testT0 + 6*3600
+	live.Advance(final)
+
+	var w domain.World
+	if err := json.Unmarshal([]byte(snapshot), &w); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+	restored := NewEngine(live.Cfg, &w, persistence.NewEventLog(io.Discard))
+	for _, rec := range r.records {
+		_ = restored.ReplayRecord(rec)
+	}
+	restored.Advance(final)
+
+	got, want := worldJSON(t, restored.World), worldJSON(t, live.World)
+	if got != want {
+		t.Fatalf("replayed v0.3.0 world differs from live\nlive:     %.600s\nreplayed: %.600s", want, got)
+	}
+	if r.failed != 0 {
+		t.Fatalf("expected all v0.3.0 commands to succeed, got %d failed", r.failed)
 	}
 }

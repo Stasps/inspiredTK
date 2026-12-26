@@ -8,39 +8,91 @@ import (
 	"inspiredtk/server/internal/util"
 )
 
-// settle досчитывает производство поселения по прошедшему серверному времени
-// (лениво, по формуле - не циклом по тикам, см. documentation/quality-attributes.md).
-// Вызывается перед любым чтением/списанием ресурсов поселения, поэтому
-// начисление и трата атомарны в одном расчёте - без дюпов.
-// Порядок обхода зданий отсортирован: итог при переполнении склада
-// детерминирован.
+// HungerIntervalSeconds - интервал проверки статуса голода и его длительность
+// (documentation/game-design.md, «Голод»).
+const HungerIntervalSeconds int64 = 3600
+
+// storageCapMilli возвращает индивидуальную вместимость склада для ресурса
+// resourceID в милли-единицах. Базовое значение берётся из world.json, затем
+// увеличивается построенными зданиями склада соответствующей категории.
+func (e *Engine) storageCapMilli(v *domain.Settlement, resourceID string) int64 {
+	rc := e.Cfg.ResourceByID[resourceID]
+	var capUnits int64
+	if rc.Category == domain.CategoryFood {
+		capUnits = e.Cfg.World.StorageCapacityFood
+	} else {
+		capUnits = e.Cfg.World.StorageCapacityNonFood
+	}
+	for _, bc := range e.Cfg.Buildings.Buildings {
+		if bc.StorageCategory != rc.Category {
+			continue
+		}
+		if lvl := v.Buildings[bc.ID]; lvl > 0 {
+			if c := bc.Levels[lvl-1].Capacity; c > capUnits {
+				capUnits = c
+			}
+		}
+	}
+	return util.UnitsToMilli(capUnits)
+}
+
+// upkeepPerHour возвращает суммарное потребление еды в час для гарнизона
+// поселения и всех стоящих в нём подкреплений.
+func (e *Engine) upkeepPerHour(v *domain.Settlement) int64 {
+	var total int64
+	for uType, count := range v.Units {
+		if count <= 0 {
+			continue
+		}
+		total += int64(count) * e.Cfg.UnitByID[uType].Upkeep
+	}
+	for _, group := range v.Reinforcements {
+		for uType, count := range group {
+			if count <= 0 {
+				continue
+			}
+			total += int64(count) * e.Cfg.UnitByID[uType].Upkeep
+		}
+	}
+	return total
+}
+
+// settle досчитывает производство и прокорм поселения по прошедшему
+// серверному времени (лениво, по формуле). Вызывается перед любым
+// чтением/списанием ресурсов и перед изменением зданий или армии.
 func (e *Engine) settle(v *domain.Settlement, now int64) {
 	if now <= v.LastSettledUnix {
 		return
 	}
-	dt := now - v.LastSettledUnix
-	// Базовая выработка: каждая поселение производит немного каждого ресурса
-	// даже без зданий (documentation/game-design.md, MVP-0).
-	if base := e.Cfg.World.BaseProductionPerHour; base > 0 {
-		baseMilli := util.PerHourToMilli(base)
-		for _, rc := range e.Cfg.Resources.Resources {
-			e.addCapped(v, rc.ID, util.AccrueMilli(baseMilli, dt))
+	if v.HungryUntilUnix > v.LastSettledUnix && v.HungryUntilUnix < now {
+		e.settleSegment(v, v.HungryUntilUnix)
+	}
+	e.settleSegment(v, now)
+}
+
+func (e *Engine) settleSegment(v *domain.Settlement, toUnix int64) {
+	if toUnix <= v.LastSettledUnix {
+		return
+	}
+	dt := toUnix - v.LastSettledUnix
+	rates := e.productionRateAt(v, v.LastSettledUnix)
+	for _, rc := range e.Cfg.Resources.Resources {
+		rate := rates[rc.ID]
+		if rate > 0 {
+			e.addCapped(v, rc.ID, util.AccrueMilli(util.PerHourToMilli(rate), dt))
+		} else if rate < 0 {
+			loss := util.AccrueMilli(util.PerHourToMilli(-rate), dt)
+			v.ResourcesMilli[rc.ID] -= loss
+			if v.ResourcesMilli[rc.ID] < 0 {
+				v.ResourcesMilli[rc.ID] = 0
+			}
 		}
 	}
-	keys := sortedKeys(v.Buildings)
-	for _, key := range keys {
-		resource, perHour := e.buildingProduction(key, v.Buildings[key])
-		if resource == "" {
-			continue
-		}
-		e.addCapped(v, resource, util.AccrueMilli(util.PerHourToMilli(perHour), dt))
-	}
-	v.LastSettledUnix = now
+	v.LastSettledUnix = toUnix
 }
 
 // buildingProduction возвращает, какой ресурс и сколько в час даёт здание с
 // ключом key на уровне level; ресурс пуст, если здание ничего не производит.
-// Общая для начисления (settle) и скорости в состоянии (productionRate).
 func (e *Engine) buildingProduction(key string, level int) (string, int64) {
 	if level <= 0 {
 		return "", 0
@@ -52,42 +104,55 @@ func (e *Engine) buildingProduction(key string, level int) (string, int64) {
 	return bc.ProductionResource, bc.Levels[level-1].ProductionPerHour
 }
 
-// productionRate - производство поселения в час по каждому ресурсу: базовое
-// из конфига мира плюс здания, без учёта вместимости склада.
+// productionRate возвращает чистую выработку поселения в час по каждому
+// ресурсу на момент последнего расчёта (с учётом бонусов заводов, голода и
+// прокорма войск, без учёта вместимости склада).
 func (e *Engine) productionRate(v *domain.Settlement) map[string]int64 {
+	return e.productionRateAt(v, v.LastSettledUnix)
+}
+
+// productionRateAt возвращает чистую выработку поселения в час на момент at.
+func (e *Engine) productionRateAt(v *domain.Settlement, at int64) map[string]int64 {
 	rates := make(map[string]int64, len(e.Cfg.Resources.Resources))
+	bonus := make(map[string]int64)
 	for _, rc := range e.Cfg.Resources.Resources {
 		rates[rc.ID] = max(e.Cfg.World.BaseProductionPerHour, 0)
 	}
 	for key, level := range v.Buildings {
+		if level <= 0 {
+			continue
+		}
 		if resource, perHour := e.buildingProduction(key, level); resource != "" {
 			rates[resource] += perHour
 		}
+		if bc, ok := e.Cfg.BuildingByID[key]; ok && bc.BonusResource != "" {
+			bonus[bc.BonusResource] += bc.Levels[level-1].ProductionBonusPerMille
+		}
 	}
+	hungry := v.HungryUntilUnix > at
+	for _, rc := range e.Cfg.Resources.Resources {
+		rate := rates[rc.ID]
+		if b := bonus[rc.ID]; b > 0 && rate > 0 {
+			rate = rate * (1000 + b) / 1000
+		}
+		if hungry && rc.Category != domain.CategoryFood {
+			rate = rate * 500 / 1000
+		}
+		rates[rc.ID] = rate
+	}
+	rates["food"] -= e.upkeepPerHour(v)
 	return rates
 }
 
-// addCapped добавляет ресурс с обрезкой по вместимости склада своей категории
-// (продовольственный / непродовольственный, общий объём внутри категории).
-// При переполнении склада добыча останавливается (излишек не начисляется).
+// addCapped добавляет ресурс с раздельным лимитом по вместимости склада для
+// каждого ресурса (concrete, plastic, metal, food). При переполнении добыча
+// этого ресурса останавливается и не блокирует остальные ресурсы.
 func (e *Engine) addCapped(v *domain.Settlement, resourceID string, amountMilli int64) {
 	if amountMilli <= 0 {
 		return
 	}
-	category := e.Cfg.ResourceByID[resourceID].Category
-	var capMilli int64
-	if category == domain.CategoryFood {
-		capMilli = util.UnitsToMilli(e.Cfg.World.StorageCapacityFood)
-	} else {
-		capMilli = util.UnitsToMilli(e.Cfg.World.StorageCapacityNonFood)
-	}
-	var total int64
-	for _, rc := range e.Cfg.Resources.Resources {
-		if rc.Category == category {
-			total += v.ResourcesMilli[rc.ID]
-		}
-	}
-	free := capMilli - total
+	capMilli := e.storageCapMilli(v, resourceID)
+	free := capMilli - v.ResourcesMilli[resourceID]
 	if free <= 0 {
 		return
 	}
@@ -116,4 +181,52 @@ func (e *Engine) spend(v *domain.Settlement, cost map[string]int64, multiplier i
 		v.ResourcesMilli[resID] -= cost[resID] * multiplier * util.MilliPerUnit
 	}
 	return nil
+}
+
+// needsHungerCheck сообщает, требуется ли поселению периодическая проверка
+// голода (активный голод, нулевая еда или отрицательный баланс еды).
+func (e *Engine) needsHungerCheck(v *domain.Settlement, now int64) bool {
+	if v.HungryUntilUnix > now {
+		return true
+	}
+	if v.ResourcesMilli["food"] <= 0 {
+		return true
+	}
+	return e.productionRateAt(v, now)["food"] < 0
+}
+
+// armHungerCheck ставит плановую часовую проверку голода, если поселение в
+// ней нуждается и проверка ещё не запланирована.
+func (e *Engine) armHungerCheck(v *domain.Settlement, now int64) {
+	if !e.needsHungerCheck(v, now) {
+		return
+	}
+	if v.HungerEventID != "" {
+		return
+	}
+	at := now + HungerIntervalSeconds
+	if v.HungryUntilUnix > now {
+		at = v.HungryUntilUnix
+	}
+	v.HungerCheckUnix = at
+	v.HungerEventID = e.schedule(domain.EventHungerCheck, v.ID, at)
+}
+
+// actHungerCheck обновляет статус голода поселения раз в час по событию
+// планировщика (documentation/game-design.md, «Голод»).
+func (e *Engine) actHungerCheck(v *domain.Settlement, now int64) {
+	v.HungerEventID = ""
+	v.HungerCheckUnix = 0
+	wasHungry := v.HungryUntilUnix > 0
+	e.advanceSettlement(v, now)
+	if v.ResourcesMilli["food"] <= 0 {
+		v.HungryUntilUnix = now + HungerIntervalSeconds
+		e.touch(v.PlayerID)
+	} else {
+		v.HungryUntilUnix = 0
+		if wasHungry {
+			e.touch(v.PlayerID)
+		}
+	}
+	e.armHungerCheck(v, now)
 }

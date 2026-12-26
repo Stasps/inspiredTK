@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 )
 
 // ResourceConfig - конфиг одного ресурса.
@@ -25,21 +26,25 @@ type ResourcesFile struct {
 
 // LevelConfig - конфиг одного уровня здания (cost - в целых единицах ресурсов).
 type LevelConfig struct {
-	Level               int              `json:"level"`
-	Cost                map[string]int64 `json:"cost"`
-	BuildSeconds        int64            `json:"buildSeconds"`
-	ProductionPerHour   int64            `json:"productionPerHour,omitempty"`
-	BuildFactorPerMille int64            `json:"buildFactorPerMille,omitempty"`
-	Slots               int              `json:"slots,omitempty"`
-	Capacity            int64            `json:"capacity,omitempty"`
+	Level                   int              `json:"level"`
+	Cost                    map[string]int64 `json:"cost"`
+	BuildSeconds            int64            `json:"buildSeconds"`
+	ProductionPerHour       int64            `json:"productionPerHour,omitempty"`
+	ProductionBonusPerMille int64            `json:"productionBonusPerMille,omitempty"`
+	BuildFactorPerMille     int64            `json:"buildFactorPerMille,omitempty"`
+	Capacity                int64            `json:"capacity,omitempty"`
 }
 
 // BuildingConfig - конфиг одного типа здания.
 type BuildingConfig struct {
-	ID                 string        `json:"id"`
-	MaxLevel           int           `json:"maxLevel"`
-	ProductionResource string        `json:"productionResource,omitempty"`
-	Levels             []LevelConfig `json:"levels"`
+	ID                 string         `json:"id"`
+	MaxLevel           int            `json:"maxLevel"`
+	ProductionResource string         `json:"productionResource,omitempty"`
+	StorageCategory    string         `json:"storageCategory,omitempty"`
+	BonusResource      string         `json:"bonusResource,omitempty"`
+	IsWall             bool           `json:"isWall,omitempty"`
+	Requires           map[string]int `json:"requires,omitempty"`
+	Levels             []LevelConfig  `json:"levels"`
 }
 
 // BuildingsFile - файл buildings.json.
@@ -51,18 +56,22 @@ type BuildingsFile struct {
 // UnitConfig - конфиг одного типа юнита (cost - в целых единицах ресурсов).
 type UnitConfig struct {
 	ID                string           `json:"id"`
+	Faction           string           `json:"faction"`
 	Attack            int64            `json:"attack"`
 	Defense           int64            `json:"defense"`
 	SpeedCellsPerHour int64            `json:"speedCellsPerHour"`
 	CarryCapacity     int64            `json:"carryCapacity"`
+	Upkeep            int64            `json:"upkeep"`
 	Cost              map[string]int64 `json:"cost"`
 	TrainSeconds      int64            `json:"trainSeconds"`
-	Slots             int              `json:"slots"`
+	TrainBuilding     string           `json:"trainBuilding,omitempty"`
+	RequiredLevel     int              `json:"requiredLevel,omitempty"`
 }
 
 // UnitsFile - файл units.json.
 type UnitsFile struct {
-	Units []UnitConfig `json:"units"`
+	BalanceNote string       `json:"balanceNote,omitempty"`
+	Units       []UnitConfig `json:"units"`
 }
 
 // ProvisionTier - тариф провианта: MaxDistanceCells 0 означает «без верхней границы».
@@ -83,26 +92,26 @@ type CombatFile struct {
 
 // WorldFile - файл world.json.
 type WorldFile struct {
-	BalanceNote                  string           `json:"balanceNote"`
-	MapSize                      int              `json:"mapSize"`
-	Seed                         int64            `json:"seed"`
-	CampCountMin                 int              `json:"campCountMin"`
-	CampCountMax                 int              `json:"campCountMax"`
-	CampArmyMin                  int              `json:"campArmyMin"`
-	CampArmyMax                  int              `json:"campArmyMax"`
-	MarauderAttackIntervalHours  int64            `json:"marauderAttackIntervalHours"`
-	SnapshotIntervalSeconds      int64            `json:"snapshotIntervalSeconds"`
-	SnapshotPath                 string           `json:"snapshotPath"`
-	EventLogPath                 string           `json:"eventLogPath"`
-	JournalPath                  string           `json:"journalPath"`
-	DebugMode                    bool             `json:"debugMode"`
-	BaseProductionPerHour        int64            `json:"baseProductionPerHour"`
-	StartResources               map[string]int64 `json:"startResources"`
-	StorageCapacityFood          int64            `json:"storageCapacityFood"`
-	StorageCapacityNonFood       int64            `json:"storageCapacityNonFood"`
-	CampRewardStock              map[string]int64 `json:"campRewardStock"`
-	WindowHours                  int64            `json:"windowHours"`
-	WindowsPerPlayer             int              `json:"windowsPerPlayer"`
+	BalanceNote                 string           `json:"balanceNote"`
+	MapSize                     int              `json:"mapSize"`
+	Seed                        int64            `json:"seed"`
+	CampCountMin                int              `json:"campCountMin"`
+	CampCountMax                int              `json:"campCountMax"`
+	CampArmyMin                 int              `json:"campArmyMin"`
+	CampArmyMax                 int              `json:"campArmyMax"`
+	MarauderAttackIntervalHours int64            `json:"marauderAttackIntervalHours"`
+	SnapshotIntervalSeconds     int64            `json:"snapshotIntervalSeconds"`
+	SnapshotPath                string           `json:"snapshotPath"`
+	EventLogPath                string           `json:"eventLogPath"`
+	JournalPath                 string           `json:"journalPath"`
+	DebugMode                   bool             `json:"debugMode"`
+	BaseProductionPerHour       int64            `json:"baseProductionPerHour"`
+	StartResources              map[string]int64 `json:"startResources"`
+	StorageCapacityFood         int64            `json:"storageCapacityFood"`
+	StorageCapacityNonFood      int64            `json:"storageCapacityNonFood"`
+	CampRewardStock             map[string]int64 `json:"campRewardStock"`
+	WindowHours                 int64            `json:"windowHours"`
+	WindowsPerPlayer            int              `json:"windowsPerPlayer"`
 }
 
 // Config - все конфиги игры с индексами по ID.
@@ -258,6 +267,15 @@ func (c *Config) validateBuildings() error {
 				return fmt.Errorf("buildings.json: building %q: unknown production resource %q", b.ID, b.ProductionResource)
 			}
 		}
+		if b.StorageCategory != "" && b.StorageCategory != "food" && b.StorageCategory != "nonfood" {
+			return fmt.Errorf("buildings.json: building %q: unknown storageCategory %q", b.ID, b.StorageCategory)
+		}
+		if b.BonusResource != "" {
+			if _, ok := c.ResourceByID[b.BonusResource]; !ok {
+				return fmt.Errorf("buildings.json: building %q: unknown bonus resource %q", b.ID, b.BonusResource)
+			}
+		}
+		var prevCap, prevBonus int64
 		for i, lvl := range b.Levels {
 			if lvl.Level != i+1 {
 				return fmt.Errorf("buildings.json: building %q: levels must be sequential, got %d at index %d", b.ID, lvl.Level, i)
@@ -265,13 +283,95 @@ func (c *Config) validateBuildings() error {
 			if lvl.BuildSeconds <= 0 {
 				return fmt.Errorf("buildings.json: building %q level %d: buildSeconds must be positive", b.ID, lvl.Level)
 			}
-			if lvl.ProductionPerHour < 0 {
-				return fmt.Errorf("buildings.json: building %q level %d: negative productionPerHour", b.ID, lvl.Level)
+			if lvl.ProductionPerHour < 0 || lvl.ProductionBonusPerMille < 0 || lvl.BuildFactorPerMille < 0 || lvl.Capacity < 0 {
+				return fmt.Errorf("buildings.json: building %q level %d: numeric level fields must not be negative", b.ID, lvl.Level)
 			}
-			if lvl.BuildFactorPerMille < 0 || lvl.Slots < 0 {
-				return fmt.Errorf("buildings.json: building %q level %d: negative buildFactorPerMille or slots", b.ID, lvl.Level)
+			if b.StorageCategory != "" {
+				if lvl.Capacity <= 0 {
+					return fmt.Errorf("buildings.json: building %q level %d: storage building requires positive capacity", b.ID, lvl.Level)
+				}
+				if i > 0 && lvl.Capacity < prevCap {
+					return fmt.Errorf("buildings.json: building %q level %d: capacity must not decrease", b.ID, lvl.Level)
+				}
+				prevCap = lvl.Capacity
+			} else if lvl.Capacity != 0 {
+				return fmt.Errorf("buildings.json: building %q level %d: capacity set without storageCategory", b.ID, lvl.Level)
+			}
+			if b.BonusResource != "" {
+				if lvl.ProductionBonusPerMille <= 0 {
+					return fmt.Errorf("buildings.json: building %q level %d: bonus building requires positive productionBonusPerMille", b.ID, lvl.Level)
+				}
+				if i > 0 && lvl.ProductionBonusPerMille < prevBonus {
+					return fmt.Errorf("buildings.json: building %q level %d: productionBonusPerMille must not decrease", b.ID, lvl.Level)
+				}
+				prevBonus = lvl.ProductionBonusPerMille
+			} else if lvl.ProductionBonusPerMille != 0 {
+				return fmt.Errorf("buildings.json: building %q level %d: productionBonusPerMille set without bonusResource", b.ID, lvl.Level)
 			}
 			if err := c.validateCost("buildings.json", b.ID, lvl.Cost); err != nil {
+				return err
+			}
+		}
+	}
+	return c.validateBuildingRequires()
+}
+
+func (c *Config) validateBuildingRequires() error {
+	ids := make([]string, 0, len(c.BuildingByID))
+	for id := range c.BuildingByID {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+
+	for _, id := range ids {
+		b := c.BuildingByID[id]
+		reqIDs := make([]string, 0, len(b.Requires))
+		for reqID := range b.Requires {
+			reqIDs = append(reqIDs, reqID)
+		}
+		sort.Strings(reqIDs)
+		for _, reqID := range reqIDs {
+			reqLvl := b.Requires[reqID]
+			if reqID == b.ID {
+				return fmt.Errorf("buildings.json: building %q: cannot require itself", b.ID)
+			}
+			target, ok := c.BuildingByID[reqID]
+			if !ok {
+				return fmt.Errorf("buildings.json: building %q: requires unknown building %q", b.ID, reqID)
+			}
+			if reqLvl < 1 || reqLvl > target.MaxLevel {
+				return fmt.Errorf("buildings.json: building %q: requires %q level %d out of range [1, %d]", b.ID, reqID, reqLvl, target.MaxLevel)
+			}
+		}
+	}
+
+	// Проверка отсутствия циклов в графе требований (0 - не посещено, 1 - в стеке, 2 - проверено).
+	color := make(map[string]int, len(ids))
+	var visit func(id string) error
+	visit = func(id string) error {
+		color[id] = 1
+		b := c.BuildingByID[id]
+		reqIDs := make([]string, 0, len(b.Requires))
+		for reqID := range b.Requires {
+			reqIDs = append(reqIDs, reqID)
+		}
+		sort.Strings(reqIDs)
+		for _, reqID := range reqIDs {
+			switch color[reqID] {
+			case 1:
+				return fmt.Errorf("buildings.json: cyclic requirement involving %q and %q", id, reqID)
+			case 0:
+				if err := visit(reqID); err != nil {
+					return err
+				}
+			}
+		}
+		color[id] = 2
+		return nil
+	}
+	for _, id := range ids {
+		if color[id] == 0 {
+			if err := visit(id); err != nil {
 				return err
 			}
 		}
@@ -292,14 +392,40 @@ func (c *Config) validateUnits() error {
 			return fmt.Errorf("units.json: duplicate unit id %q", u.ID)
 		}
 		seen[u.ID] = true
-		if u.Attack <= 0 || u.Defense <= 0 {
-			return fmt.Errorf("units.json: unit %q: attack and defense must be positive", u.ID)
+		if u.Faction != "commonwealth" && u.Faction != "marauders" {
+			return fmt.Errorf("units.json: unit %q: unknown faction %q", u.ID, u.Faction)
 		}
-		if u.SpeedCellsPerHour <= 0 || u.TrainSeconds <= 0 || u.Slots <= 0 {
-			return fmt.Errorf("units.json: unit %q: speed, trainSeconds and slots must be positive", u.ID)
+		if u.Attack < 0 || u.Defense <= 0 {
+			return fmt.Errorf("units.json: unit %q: attack must not be negative and defense must be positive", u.ID)
 		}
-		if u.CarryCapacity < 0 {
-			return fmt.Errorf("units.json: unit %q: carryCapacity must not be negative", u.ID)
+		if u.SpeedCellsPerHour <= 0 {
+			return fmt.Errorf("units.json: unit %q: speedCellsPerHour must be positive", u.ID)
+		}
+		if u.CarryCapacity < 0 || u.Upkeep < 0 {
+			return fmt.Errorf("units.json: unit %q: carryCapacity and upkeep must not be negative", u.ID)
+		}
+		switch u.Faction {
+		case "commonwealth":
+			bc, ok := c.BuildingByID[u.TrainBuilding]
+			if !ok {
+				return fmt.Errorf("units.json: unit %q: unknown trainBuilding %q", u.ID, u.TrainBuilding)
+			}
+			if u.RequiredLevel < 1 || u.RequiredLevel > bc.MaxLevel {
+				return fmt.Errorf("units.json: unit %q: requiredLevel %d out of range [1, %d] for %q", u.ID, u.RequiredLevel, bc.MaxLevel, u.TrainBuilding)
+			}
+			if u.TrainSeconds <= 0 {
+				return fmt.Errorf("units.json: unit %q: trainSeconds must be positive", u.ID)
+			}
+			if u.Upkeep <= 0 {
+				return fmt.Errorf("units.json: unit %q: upkeep must be positive", u.ID)
+			}
+			if len(u.Cost) == 0 {
+				return fmt.Errorf("units.json: unit %q: trainable unit must have cost", u.ID)
+			}
+		case "marauders":
+			if u.TrainBuilding != "" || u.RequiredLevel != 0 || u.TrainSeconds != 0 {
+				return fmt.Errorf("units.json: unit %q: marauder unit must not define trainBuilding, requiredLevel or trainSeconds", u.ID)
+			}
 		}
 		if err := c.validateCost("units.json", u.ID, u.Cost); err != nil {
 			return err

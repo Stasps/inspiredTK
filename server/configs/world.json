@@ -15,7 +15,7 @@
   "baseProductionPerHour": 10,
   "startResources": { "concrete": 500, "plastic": 500, "metal": 500, "food": 500 },
   "storageCapacityFood": 1000,
-  "storageCapacityNonFood": 3000,
+  "storageCapacityNonFood": 1000,
   "campRewardStock": { "concrete": 300, "plastic": 200, "metal": 100, "food": 400 },
   "windowHours": 3,
   "windowsPerPlayer": 2

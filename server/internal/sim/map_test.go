@@ -18,7 +18,7 @@ func TestGetMapArea(t *testing.T) {
 			t.Fatalf("cell %+v is empty or outside the area", c)
 		}
 		if c.ID == v.ID {
-			found = c.Owner == "p1"
+			found = c.Owner == "p1" && c.Name == "Settlement of Player p1"
 		}
 	}
 	if !found {

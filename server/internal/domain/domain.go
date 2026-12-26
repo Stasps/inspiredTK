@@ -75,29 +75,43 @@ type BuildJob struct {
 	EventID string `json:"eventId,omitempty"`
 }
 
+// TrainOrder - позиция в очереди тренировки поселения.
+type TrainOrder struct {
+	UnitType string `json:"unitType"`
+	Count    int    `json:"count"`
+}
+
 // Settlement - поселение игрока. ResourcesMilli - остатки ресурсов в милли-единицах.
 type Settlement struct {
 	ID                  string           `json:"id"`
 	PlayerID            string           `json:"playerId"`
+	Name                string           `json:"name"`
 	X                   int              `json:"x"`
 	Y                   int              `json:"y"`
 	Buildings           map[string]int   `json:"buildings"`
 	ResourcesMilli      map[string]int64 `json:"resourcesMilli"`
 	LastSettledUnix     int64            `json:"lastSettledUnix"`
 	BuildJob            *BuildJob        `json:"buildJob,omitempty"`
-	TrainQueueRemaining int              `json:"trainQueueRemaining"`
-	TrainNextFinishUnix int64            `json:"trainNextFinishUnix"`
+	TrainQueue          []TrainOrder     `json:"trainQueue,omitempty"`
+	TrainNextFinishUnix int64            `json:"trainNextFinishUnix,omitempty"`
 	// TrainEventID - id события планировщика об окончании всей очереди
 	// тренировки.
-	TrainEventID      string         `json:"trainEventId,omitempty"`
-	StationedInfantry int            `json:"stationedInfantry"`
-	Reinforcements    map[string]int `json:"reinforcements,omitempty"`
+	TrainEventID string `json:"trainEventId,omitempty"`
+	// Units - свой гарнизон поселения (unitType -> count).
+	Units map[string]int `json:"units,omitempty"`
+	// Reinforcements - стоящие в поселении чужие отряды
+	// (originSettlementID -> unitType -> count).
+	Reinforcements  map[string]map[string]int `json:"reinforcements,omitempty"`
+	HungryUntilUnix int64                     `json:"hungryUntilUnix,omitempty"`
+	HungerCheckUnix int64                     `json:"hungerCheckUnix,omitempty"`
+	// HungerEventID - id события планировщика плановой проверки голода.
+	HungerEventID string `json:"hungerEventId,omitempty"`
 }
 
-// Clone возвращает независимую копию поселения: карты и стройка
-// копируются. Чтение состояния досчитывает копию, а не живое поселение,
-// чтобы чтение не меняло мир (иначе повтор журнала команд дал бы другой мир:
-// досчёт ресурсов округляется на каждом отрезке времени).
+// Clone возвращает независимую копию поселения: карты, очередь тренировки и
+// стройка копируются. Чтение состояния досчитывает копию, а не живое
+// поселение, чтобы чтение не меняло мир (иначе повтор журнала команд дал бы
+// другой мир: досчёт ресурсов округляется на каждом отрезке времени).
 func (s *Settlement) Clone() *Settlement {
 	c := *s
 	c.Buildings = make(map[string]int, len(s.Buildings))
@@ -108,10 +122,27 @@ func (s *Settlement) Clone() *Settlement {
 	for k, v := range s.ResourcesMilli {
 		c.ResourcesMilli[k] = v
 	}
+	if s.TrainQueue != nil {
+		c.TrainQueue = make([]TrainOrder, len(s.TrainQueue))
+		copy(c.TrainQueue, s.TrainQueue)
+	}
+	if s.Units != nil {
+		c.Units = make(map[string]int, len(s.Units))
+		for k, v := range s.Units {
+			c.Units[k] = v
+		}
+	}
 	if s.Reinforcements != nil {
-		c.Reinforcements = make(map[string]int, len(s.Reinforcements))
-		for k, v := range s.Reinforcements {
-			c.Reinforcements[k] = v
+		c.Reinforcements = make(map[string]map[string]int, len(s.Reinforcements))
+		for originID, group := range s.Reinforcements {
+			if group == nil {
+				continue
+			}
+			dup := make(map[string]int, len(group))
+			for uType, n := range group {
+				dup[uType] = n
+			}
+			c.Reinforcements[originID] = dup
 		}
 	}
 	if s.BuildJob != nil {
@@ -132,12 +163,14 @@ const (
 	MarchReturn    MarchType = "return"
 )
 
-// March - движущийся отряд пехотинцев.
+// March - движущийся отряд. У маршей игроков состав лежит в Units; у маршей
+// лагерей мародёров (OriginCampID != "") численность пока хранится в Infantry.
 type March struct {
 	ID                 string           `json:"id"`
 	PlayerID           string           `json:"playerId,omitempty"`
 	Type               MarchType        `json:"type"`
-	Infantry           int              `json:"infantry"`
+	Units              map[string]int   `json:"units,omitempty"`
+	Infantry           int              `json:"infantry,omitempty"`
 	FromX              int              `json:"fromX"`
 	FromY              int              `json:"fromY"`
 	ToX                int              `json:"toX"`
@@ -154,7 +187,18 @@ type March struct {
 	EventID string `json:"eventId,omitempty"`
 }
 
-// Camp - статичный лагерь мародёров (PvE, MVP-0).
+// TotalUnits возвращает суммарную численность юнитов в марше.
+func (m *March) TotalUnits() int {
+	total := m.Infantry
+	for _, n := range m.Units {
+		if n > 0 {
+			total += n
+		}
+	}
+	return total
+}
+
+// Camp - статичный лагерь мародёров (PvE).
 type Camp struct {
 	ID                  string           `json:"id"`
 	X                   int              `json:"x"`
@@ -178,6 +222,7 @@ const (
 	EventMarchArrive EventKind = "march_arrive" // прибытие марша
 	EventCampAct     EventKind = "camp_act"     // лагерь планирует или отправляет атаку
 	EventHireFinish  EventKind = "hire_finish"  // окончание очереди тренировки
+	EventHungerCheck EventKind = "hunger_check" // плановая часовая проверка голода
 )
 
 // ScheduledEvent - запись планировщика: «жёсткий» дедлайн сущности
